@@ -17,7 +17,9 @@ const qrcode = require("qrcode-terminal");
 const {
   extractIncomingText, generateGeminiReply, splitReply, getSafeErrorReply,
   describeGeminiError, generateVoiceAnswer, synthesizeVoiceReply, getSpeechText,
+  validateImageMetadata, generateImageReply,
 } = require("./kami");
+const { extractIncomingImage } = require("./image");
 const { extractIncomingVoiceNote, validateVoiceNote, wavToWhatsAppVoiceNote } = require("./voice");
 
 async function startKamiBot() {
@@ -45,7 +47,8 @@ async function startKamiBot() {
 
       const text = extractIncomingText(message.message);
       const voiceNote = extractIncomingVoiceNote(message.message);
-      if (!text && !voiceNote) continue;
+      const image = extractIncomingImage(message.message);
+      if (!text && !voiceNote && !image) continue;
 
       const messageId = message.key?.id;
       if (messageId) {
@@ -119,6 +122,16 @@ async function startKamiBot() {
                 await client.sendMessage(jid, { text: chunk }, { quoted: message });
               }
             }
+          } else if (image) {
+            const mimeType = validateImageMetadata(image);
+            const photo = await downloadMediaMessage(
+              message, "buffer", {},
+              { logger: pino({ level: "silent" }), reuploadRequest: client.updateMediaMessage }
+            );
+            const answer = await generateImageReply(jid, photo, mimeType, text, { onRetry });
+            for (const chunk of splitReply(answer)) {
+              await client.sendMessage(jid, { text: chunk }, { quoted: message });
+            }
           } else {
             // Keep automatic text replies unchanged.
             const answer = await generateGeminiReply(jid, text, { onRetry });
@@ -152,7 +165,7 @@ async function startKamiBot() {
       console.log(`${BOT_NAME} connected. Owner: ${OWNER_NAME}, WhatsApp: +${OWNER_PHONE}`);
       try {
         await client.sendMessage(`${OWNER_PHONE}@s.whatsapp.net`, {
-          text: `${BOT_NAME} started!\nOwner: ${OWNER_NAME}\nWhatsApp: +${OWNER_PHONE}\nAuto-reply: ON (all incoming text)`,
+          text: `${BOT_NAME} started!\nOwner: ${OWNER_NAME}\nWhatsApp: +${OWNER_PHONE}\nAuto-reply: ON (text, voice notes and images)`,
         });
       } catch (error) {
         console.error("Unable to send startup notification:", error.message);

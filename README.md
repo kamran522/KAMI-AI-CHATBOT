@@ -280,3 +280,12 @@ Do not delete `key.json` or `kami-ai-session/` while updating: they hold your cr
 - `.gitignore` excludes these sensitive files.
 - Protect SSH access and keep server dependencies updated.
 
+
+
+## WhatsApp image reading
+
+Send a normal photo (JPEG, PNG or WebP, up to 8 MB) with or without a caption. Without a caption, the bot describes the image and reads visible text in its original language. With a caption, it answers your question about the image.
+
+Uses the existing Gemini API key and model. Optionally set `GEMINI_IMAGE_MODEL` to a vision-capable Gemini model; it defaults to `GEMINI_MODEL` or the bot's existing default. Image bytes are sent to Gemini for analysis, kept in memory by the bot, and not written to chat history; captions and generated answers are saved as text. View-once image bytes are not analyzed. The text-only Groq fallback is disabled for image requests to avoid misleading replies. Image documents, stickers and quoted photos are not supported by this feature.
+
+Examples: send a screenshot with "Read this", or a photo with "Translate the visible text into English".
