@@ -17,8 +17,9 @@ const qrcode = require("qrcode-terminal");
 const {
   extractIncomingText, generateGeminiReply, splitReply, getSafeErrorReply,
   describeGeminiError, generateVoiceAnswer, synthesizeVoiceReply, getSpeechText,
-  extractIncomingImage, validateImageMetadata, generateImageReply,
+  validateImageMetadata, generateImageReply,
 } = require("./kami");
+const { extractIncomingImage } = require("./image");
 const { extractIncomingVoiceNote, validateVoiceNote, wavToWhatsAppVoiceNote } = require("./voice");
 
 async function startKamiBot() {

@@ -85,17 +85,6 @@ function extractIncomingText(message) {
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const IMAGE_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
-// Respect view-once privacy; do not unwrap view-once messages or quoted media.
-function extractIncomingImage(message) {
-  let content = message;
-  for (let depth = 0; depth < 6 && content?.ephemeralMessage?.message; depth++) {
-    content = content.ephemeralMessage.message;
-  }
-  if (content?.viewOnceMessage || content?.viewOnceMessageV2 || content?.viewOnceMessageV2Extension) return null;
-  const image = content?.imageMessage;
-  return image && !image.viewOnce ? image : null;
-}
-
 function validateImageMetadata(image) {
   const size = Number(image?.fileLength?.toString?.() || 0);
   if (size > MAX_IMAGE_BYTES) throw new Error("IMAGE_TOO_LARGE");
@@ -495,5 +484,5 @@ module.exports = {
   extractIncomingText, generateGeminiReply, splitReply, getSafeErrorReply,
   describeGeminiError, loadApiKey, readChatHistory, transcribeVoiceNote,
   synthesizeVoiceReply, getSpeechText, generateVoiceAnswer, extractTtsWav,
-  extractIncomingImage, validateImageMetadata, generateImageReply, MAX_IMAGE_BYTES,
+  validateImageMetadata, generateImageReply, MAX_IMAGE_BYTES,
 };

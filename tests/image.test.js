@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const Module = require("node:module");
+const { extractIncomingImage } = require("../image");
 
 function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kami-image-test-"));
@@ -42,11 +43,11 @@ test("detects captionless and ephemeral photos but excludes view-once and quoted
   const s = setup();
   try {
     const image = { mimetype: "image/jpeg" };
-    assert.equal(s.bot.extractIncomingImage({ imageMessage: image }), image);
-    assert.equal(s.bot.extractIncomingImage({ ephemeralMessage: { message: { imageMessage: image } } }), image);
-    assert.equal(s.bot.extractIncomingImage({ viewOnceMessageV2: { message: { imageMessage: image } } }), null);
-    assert.equal(s.bot.extractIncomingImage({ imageMessage: { ...image, viewOnce: true } }), null);
-    assert.equal(s.bot.extractIncomingImage({ extendedTextMessage: { contextInfo: { quotedMessage: { imageMessage: image } } } }), null);
+    assert.equal(extractIncomingImage({ imageMessage: image }), image);
+    assert.equal(extractIncomingImage({ ephemeralMessage: { message: { imageMessage: image } } }), image);
+    assert.equal(extractIncomingImage({ viewOnceMessageV2: { message: { imageMessage: image } } }), null);
+    assert.equal(extractIncomingImage({ imageMessage: { ...image, viewOnce: true } }), null);
+    assert.equal(extractIncomingImage({ extendedTextMessage: { contextInfo: { quotedMessage: { imageMessage: image } } } }), null);
   } finally { s.cleanup(); }
 });
 
