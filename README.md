@@ -1,6 +1,6 @@
 # KAMI AI CHAT BOT
 
-A WhatsApp auto-reply bot powered by Google Gemini, with Groq AI as an optional failover provider, using Baileys. Incoming text messages receive text answers and incoming WhatsApp voice notes receive spoken answers automatically—no `!ai`, `/ai`, or other command is required.
+A WhatsApp auto-reply bot powered by Groq for text and Google Gemini for voice and images, using Baileys. Incoming text messages receive text answers and incoming WhatsApp voice notes receive spoken answers automatically—no `!ai`, `/ai`, or other command is required.
 
 **Creator:** Kamran Hasil  
 **WhatsApp:** +92 339 5267262  
@@ -11,8 +11,7 @@ A WhatsApp auto-reply bot powered by Google Gemini, with Groq AI as an optional 
 - Automatic replies to incoming WhatsApp text in private chats and groups
 - Faster WhatsApp voice-note replies: one Gemini audio request understands the note and drafts its response; a second request generates the voice (OGG/Opus)
 - Keeps conversation context between voice notes and text; voice-note replies stay audio-only and do not send transcript or subtitle messages
-- Google Gemini integration with optional Groq failover for text replies and voice-note understanding
-- Groq Whisper fallback transcription when Gemini cannot understand a voice note, including empty, malformed, or token-truncated Gemini audio responses
+- Groq text replies, with Gemini exclusively handling voice recognition, voice synthesis, and image analysis
 - Google Gemini integration and a custom bot personality/prompt
 - Recent conversation context per chat
 - WhatsApp QR-code pairing
@@ -20,14 +19,14 @@ A WhatsApp auto-reply bot powered by Google Gemini, with Groq AI as an optional 
 - Automatic retry notifications: the bot says “🔄 Updating, please wait...” when Gemini has a temporary outage
 - Clearer final error messages and server-side diagnostic details
 
-> **Note:** The prompt contains examples of searches, appointments, and reminders. Those actions are not standalone integrations in this repository. Text replies require a working Gemini or Groq API key; synthesized voice replies also require Gemini TTS, an internet connection, and a connected WhatsApp session.
+> **Note:** The prompt contains examples of searches, appointments, and reminders. Those actions are not standalone integrations in this repository. Text replies require a working Groq API key; synthesized voice replies require Gemini TTS, an internet connection, and a connected WhatsApp session.
 
 ## Requirements
 
 - Linux server (the commands below use Ubuntu/Debian conventions)
 - Node.js **18 or newer** and npm
 - Git
-- Google Gemini API key or a Groq key for text and voice understanding (Gemini still required for voice synthesis)
+- Groq API key for text; Google Gemini API key for voice and images
 - A WhatsApp account to link as a device
 - **FFmpeg with libopus support** for outgoing WhatsApp voice-note encoding (`sudo apt-get install -y ffmpeg`)
 
@@ -69,9 +68,9 @@ If needed, select a different model for a single command:
 GEMINI_MODEL=gemini-3.5-flash-lite npm run check:gemini
 ```
 
-## Gemini primary provider and Groq fallback
+## Groq text and Gemini media routing
 
-The bot attempts **Gemini first**. If it fails (including timeout, quota, invalid/missing Gemini key, or unavailable model), the bot automatically asks **Groq chat** using its separate private API key, preserving the same custom prompt and chat history. Gemini safety blocks are not automatically bypassed.
+The bot sends ordinary text messages to **Groq chat**. Voice recognition, voice answers, speech synthesis, and image analysis use **Gemini**. Both use the same custom prompt and chat history; there is no automatic cross-provider failover.
 
 To configure Groq, add `groqApiKey` to your **private**, gitignored `key.json` on the server. Keep the Gemini key if you have one:
 
@@ -84,7 +83,7 @@ To configure Groq, add `groqApiKey` to your **private**, gitignored `key.json` o
 
 Never put API keys into GitHub, WhatsApp, or public logs. Both `GEMINI_API_KEY` and `GROQ_API_KEY` environment variables are supported and override the corresponding `key.json` fields.
 
-Groq chat uses `openai/gpt-oss-120b` by default, replacing the `llama-3.3-70b-versatile` model deprecated for Free and Developer accounts on August 16, 2026. If the default receives HTTP 404, the bot fetches `GET /openai/v1/models` and tries a listed replacement from `openai/gpt-oss-20b` or `qwen/qwen3.8-27b` (where available), caching the working choice. An explicit `GROQ_MODEL` setting is always respected and is not automatically replaced. Groq speech-to-text uses `whisper-large-v3-turbo`. Supported environment overrides: `GROQ_MODEL`, `GROQ_TRANSCRIPTION_MODEL`, `GROQ_TIMEOUT_MS` (default 18000), `GEMINI_PRIMARY_TIMEOUT_MS` (default 12000 with Groq enabled), and `GEMINI_VOICE_TIMEOUT_MS` (default 18000 with Groq enabled). The models need to be available to your account.
+Groq chat uses `openai/gpt-oss-120b` by default, replacing the `llama-3.3-70b-versatile` model deprecated for Free and Developer accounts on August 16, 2026. If the default receives HTTP 404, the bot fetches `GET /openai/v1/models` and tries a listed replacement from `openai/gpt-oss-20b` or `qwen/qwen3.8-27b` (where available), caching the working choice. An explicit `GROQ_MODEL` setting is always respected and is not automatically replaced. Supported environment overrides: `GROQ_MODEL`, `GROQ_TIMEOUT_MS` (default 18000), and `GEMINI_VOICE_TIMEOUT_MS` (default 18000). The models need to be available to your account.
 
 Test Groq with a live text request:
 
@@ -101,19 +100,19 @@ GROQ_MODEL=openai/gpt-oss-120b npm run check:groq
 
 Check the models exposed to your account in [Groq's model API documentation](https://console.groq.com/docs/models). A 404 for a configured model can mean that the model was retired or your Groq account cannot access it. Model permissions and pricing may differ by plan.
 
-**WhatsApp text:** When Groq is configured, the bot tries Gemini once and switches to Groq upon failure, without spending time on extra Gemini retries. Without Groq, the previous Gemini retry behavior is unchanged.
+**WhatsApp text:** The bot uses Groq directly and retries temporary failures once; it never switches to Gemini for a text message.
 
-**WhatsApp voice notes:** Gemini understands and answers voice notes first. If it fails, Groq Whisper transcribes the note and Groq chat generates the answer. Gemini Kore is used for speech synthesis. If synthesis, conversion or audio delivery fails, the generated answer is sent as text.
+**WhatsApp voice notes:** Gemini exclusively understands and answers voice notes. Gemini Kore is used for speech synthesis. If synthesis, conversion or audio delivery fails, the generated answer is sent as text.
 
-Voice notes go to Gemini first and may be shared with Groq when Gemini fails. The bot does not save original audio files, but chat transcripts continue to be stored in `chat_history.json`. Different providers may charge separately and have different privacy policies.
+Original voice-note and image bytes go only to Gemini. Text messages go to Groq. Shared text chat history (including previous transcripts and image captions) can be included as context for either provider. The bot does not save original audio files, but chat transcripts continue to be stored in `chat_history.json`. Different providers may charge separately and have different privacy policies.
 
-If both providers fail, the bot sends an error message rather than silently dropping the reply. The update script checks Gemini and, if it fails, validates Groq before restarting PM2. API keys stay on your server and are never uploaded by the updater.
+If a provider fails, the bot sends a provider-specific error rather than silently dropping the reply. The update script requires a successful Groq text check and warns if the Gemini connectivity check fails. API keys stay on your server and are never uploaded by the updater.
 
 ## Voice-note replies
 
 Voice notes sent to the bot (WhatsApp push-to-talk audio, including disappearing voice notes) are processed automatically in private chats and groups. Audio files sent as attachments are not processed as voice notes.
 
-1. The bot downloads an incoming voice note in memory. **One Gemini request** transcribes it and drafts the answer. If this fails, Groq Whisper and Groq chat can provide the transcript and answer.
+1. The bot downloads an incoming voice note in memory. **One Gemini request** transcribes it and drafts the answer.
 2. The transcript and answer enter the existing conversation context.
 3. Gemini Text-to-Speech speaks the complete generated answer. FFmpeg converts its WAV output to OGG/Opus, and Baileys sends it with `ptt: true` so WhatsApp displays a voice message.
 4. Successful spoken replies are audio-only. If speech synthesis, FFmpeg conversion or audio delivery fails, the bot sends the full generated answer as text. If transcription fails, it sends a short error message. Large notes (over **8 MB** or **3 minutes**) are rejected.
@@ -237,7 +236,7 @@ Press `Ctrl+C` to stop *viewing the logs*; the PM2-managed bot keeps running.
 bash ~/KAMI-AI-CHATBOT/scripts/update-bot.sh
 ```
 
-This backs up your local `custom_prompt.txt` under `~/.kami-ai-backups/`, temporarily restores its committed version for `git pull --ff-only`, then restores your own prompt. It runs tests and checks Gemini connectivity before restarting PM2. It will not overwrite other modified tracked files. The GitHub repository also merges the owner's own pull requests after CI tests pass; external contributors' PRs still require review.
+This backs up your local `custom_prompt.txt` under `~/.kami-ai-backups/`, temporarily restores its committed version for `git pull --ff-only`, then restores your own prompt. It runs tests, requires Groq connectivity, and checks Gemini connectivity before restarting PM2. It will not overwrite other modified tracked files. The GitHub repository also merges the owner's own pull requests after CI tests pass; external contributors' PRs still require review.
 
 **One-time setup for existing installations with a blocked `git pull`:** First make the updater available while preserving your current prompt:
 
@@ -286,7 +285,7 @@ Do not delete `key.json` or `kami-ai-session/` while updating: they hold your cr
 
 Send a normal photo (JPEG, PNG or WebP, up to 8 MB) with or without a caption. Without a caption, the bot describes the image and reads visible text in its original language. With a caption, it answers your question about the image.
 
-Uses the existing Gemini API key and model. Optionally set `GEMINI_IMAGE_MODEL` to a vision-capable Gemini model; it defaults to `GEMINI_MODEL` or the bot's existing default. Image bytes are sent to Gemini for analysis, kept in memory by the bot, and not written to chat history; captions and generated answers are saved as text. View-once image bytes are not analyzed. The text-only Groq fallback is disabled for image requests to avoid misleading replies. Image documents, stickers and quoted photos are not supported by this feature.
+Uses the existing Gemini API key and model. Optionally set `GEMINI_IMAGE_MODEL` to a vision-capable Gemini model; it defaults to `GEMINI_MODEL` or the bot's existing default. Image bytes are sent to Gemini for analysis, kept in memory by the bot, and not written to chat history; captions and generated answers are saved as text. View-once image bytes are not analyzed. Image requests never switch to Groq. Image documents, stickers and quoted photos are not supported by this feature.
 
 Examples: send a screenshot with "Read this", or a photo with "Translate the visible text into English".
 

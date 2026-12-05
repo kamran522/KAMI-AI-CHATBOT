@@ -15,7 +15,7 @@ const {
 const pino = require("pino");
 const qrcode = require("qrcode-terminal");
 const {
-  extractIncomingText, generateGeminiReply, splitReply, getSafeErrorReply,
+  extractIncomingText, generateTextReply, splitReply, getSafeErrorReply,
   describeGeminiError, generateVoiceAnswer, synthesizeVoiceReply, getSpeechText,
   validateImageMetadata, generateImageReply,
 } = require("./kami");
@@ -87,7 +87,7 @@ async function startKamiBot() {
         try {
           let hasNotifiedRetry = false;
           const onRetry = async (retryError) => {
-            console.warn("Gemini request failed temporarily; retrying:", describeGeminiError(retryError));
+            console.warn("AI request failed temporarily; retrying:", describeGeminiError(retryError));
             // Voice-note conversations should contain audio replies only, not retry notices.
             if (voiceNote || hasNotifiedRetry) return;
             hasNotifiedRetry = true;
@@ -162,13 +162,13 @@ async function startKamiBot() {
             }
           } else {
             // Keep automatic text replies unchanged.
-            const answer = await generateGeminiReply(jid, text, { onRetry });
+            const answer = await generateTextReply(jid, text, { onRetry });
             for (const chunk of splitReply(answer)) {
               await sendAndRemember(jid, { text: chunk }, { quoted: message });
             }
           }
         } catch (error) {
-          console.error("Gemini auto-reply failed:", describeGeminiError(error));
+          console.error("AI auto-reply failed:", describeGeminiError(error));
           try {
             await sendAndRemember(jid, { text: getSafeErrorReply(error) }, { quoted: message });
           } catch (sendError) {

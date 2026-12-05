@@ -111,7 +111,7 @@ test("WhatsApp sends a progress message before a recovered Gemini response", asy
         splitReply: (text) => [text],
         describeGeminiError: () => "HTTP 503",
         getSafeErrorReply: () => "Could not recover",
-        generateGeminiReply: async (jid, text, { onRetry }) => {
+        generateTextReply: async (jid, text, { onRetry }) => {
           await onRetry({ response: { status: 503 } });
           return "Recovered answer";
         },

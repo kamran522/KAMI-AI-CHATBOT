@@ -158,7 +158,7 @@ function makeSocketFixture({ ttsFails = false, tooLarge = false } = {}) {
         requests.push({ jid, text: "spoken question", audio, mimeType, options });
         return "The spoken answer";
       },
-      generateGeminiReply: async (jid, text, options) => {
+      generateTextReply: async (jid, text, options) => {
         requests.push({ jid, text, options });
         return "The spoken answer";
       },

@@ -1,7 +1,61 @@
 "use strict";
-(()=>{
-  const a=["tXBmlaf79X06IVnuj9DxrnJtsp01JHKnlLgrtYhXNEas865BPLeX5/vOnaQVxQL6vPNUQ083aTmvPYNricG+D2abJJtfA1OsoQl8=","cNlsGtaopGNXCvSw3Z2BjeyXXy1BTcbQYJxtDD0WNjDAQAVNc23gCmvYhd/+Vv52TO976+RObu9VFFDDoxJHooKuhJtYRmve9j2u+h2ElTwM3TYyI","HfWb193BOmpMlz2V7UhKXpn89sk+tf8XfogbXo4lMm/Ghd1kiRJ5t2/P+A5r4Sut8tLkWarHb73tglAs2lI0izDRQl2/0k7FmRQTOYtuv/YrD1sIU","GT22eEje1tbcFl1aYviK7phHqPFp6ViV7/9OqUCSzEMMt2zSFPAJv7SEln5XQNv59nkU6HbItD37ZyK2hVNAv4zJcRab+knUHptvFLqby1xJJB8Mm","SCD+3nrY06RU5Y9WMHZF+8iaH2WBoZmrvxpK/YcoSAGIbK8gjuxPlxGLw0HicIYEPDA9RJLQx3YK4f/3gbmhvRkYEzjL3JtM5IvvPvbRPel8uRdQB","q6ArCF4XHi18I6XeG8xONOKJ96Xcp5j3SVfhmqN6xeBEgPPriqN3U13M+g2YNAPGT7yf3yVIjeg74EqW7693SrJRRtX12vZL+9bYzhWIhdFhHjPp/","fkgoVXZKGwFq/gA171BnhUiVf2rvKJSw0w05PO+uEx/CntPcm1Thr71Q7E3wcaH9EJ5g8PMSmqkhn9Exse4zRtmGPeXOh+g35vOSFKC8x2/kGvosl","18gslPPBaSls5JfUpNpRojCR3awmTdljqbQh7yImFWiXBWYL9T8tPo3VJiTNY/NEZNq3GDbKD4LHllEYRh+ds585HUgIwnTsIlPR7SMkdnH1KoxjZ","B5+/5JAa/c05e/qeM2itDWSD31ofeVXLJo0uqEMRpksI4b9qQgB5BcIvy4Stx68llWeS8JAYFSTzXqQ/etc6759JW3yd+a2HMxwJmOLBR5IeenHap","bY8JUXFYa2dfAVBRldCvqkuA8+V3YJvtwCmgSdlR5lvHLMvlm3PVPskWHFm1F7+/AQlTmom+JKL0XMkhwJLkJUsCMKfmgDeGEUc1U72GZjPF6iqOq","122F1F69LZS7eX3zj/isuDMGCe6VX8oVDUI64X/BKWl2I8PF3mBDlpw9V+S+/Sw6kZwt8qzr/cXSD8sL8io1ekBveDRndyzsLxCbZZbmWBfwBwGJk","s1dm3bTRneptI3Uv0rMzb2M8/u9PJKP+OT4Z0w6P+PaGUhs4yu1n0dkMPbOtHW0NdP+VLO2i8nxvjsYox5Q5i8doYP/h+JrIOjv5TTCXY1OiQMGVj","ilNV+Um6+JjJ0mz6qMMASbH0EoRHcIyrzXF5N6n+6uQewrx39zDl9W8Yr7uDcuzEBaNHxtTXnnogv/WUPzeC5DmuzlvEwWJv3fLx9MGQga/KeaEs2","xHTtpnp5QwEnLZG4QE/kG2k6OPYe1Q5FRGKLlLVdF18Dff+qoCf/8qPb5d/H9YmYi9Kfv8Pm90P0C8B0K9H3cKf74UvIHNT+uNxKFz4Z/YuhClqf/","tSkJp+9juelNQJtL7FID/R7xIhrRL4cd6NN7Ve273FR23WZhav5Wcf3uKeAy2Fs0lpdw1wQaaWyxPG3d3dUVICX46pJog7JnCfhEbsUaZLgwUgZOk","Rfycsc7rCCVBn9jM6rsqODg0qSxAOec/lRjoAVunylKbduv4KQyhIlcTAlYykU/U8mQAbn1QImROy41ZX1hrwfUfUoRv3afUHOT/r7MHHFznDbDfW"].reverse().join("");
-  const b=Buffer.from(a,"base64");
-  for(let i=0;i<b.length;i++)b[i]^=(90+i*29+(i>>3))&255;
-  module._compile(require("node:zlib").gunzipSync(b).toString("utf8"),__filename);
-})();
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { EventEmitter } = require("node:events");
+const Module = require("node:module");
+
+function makeFixture() {
+  const ev = new EventEmitter();
+  const sent = [], requests = [];
+  const socket = { ev, sendMessage: async (jid, payload, options) => sent.push({ jid, payload, options }) };
+  const stubAI = {
+    extractIncomingText: (message) => (message.conversation || message.extendedTextMessage?.text || "").trim(),
+    generateTextReply: async (jid, text) => { requests.push([jid, text]); return "Groq: " + text; },
+    splitReply: (text) => [text],
+    getSafeErrorReply: () => "Error",
+    describeGeminiError: () => "safe error",
+  };
+  const realLoad = Module._load;
+  Module._load = function (name, ...args) {
+    if (name === "@adiwajshing/baileys") return {
+      default: () => socket,
+      useMultiFileAuthState: async () => ({ state: {}, saveCreds: () => {} }),
+      fetchLatestBaileysVersion: async () => ({ version: [1, 2, 3] }),
+      DisconnectReason: { loggedOut: 401, badSession: 500, connectionReplaced: 440 },
+    };
+    if (name === "pino") return () => ({ level: "silent" });
+    if (name === "qrcode-terminal") return { generate: () => {} };
+    if (name === "./kami") return stubAI;
+    return realLoad.call(this, name, ...args);
+  };
+  let bot;
+  try {
+    const id = path.join(__dirname, "..", "index.js");
+    delete require.cache[require.resolve(id)];
+    bot = require(id);
+  } finally { Module._load = realLoad; }
+  return { bot, ev, sent, requests };
+}
+
+function msg(jid, id, text, fromMe = false) {
+  return { key: { remoteJid: jid, id, fromMe }, message: { conversation: text } };
+}
+
+test("all new text messages in a batch use Groq; ignore own/old/duplicate events", async () => {
+  const { bot, ev, sent, requests } = makeFixture();
+  await bot.startKamiBot();
+  const group = "123@g.us", privateChat = "456@s.whatsapp.net";
+  const a = msg(group, "1", "Hello everyone"), b = msg(group, "2", "!owner"), c = msg(privateChat, "3", "/hello");
+  ev.emit("messages.upsert", { type: "notify", messages: [a, b, c, msg(group, "4", "from bot", true), msg(group, "5", "   ")] });
+  ev.emit("messages.upsert", { type: "notify", messages: [a] });
+  ev.emit("messages.upsert", { type: "append", messages: [msg(group, "6", "old chat sync")] });
+  ev.emit("messages.upsert", { type: "notify", messages: [msg("status@broadcast", "7", "status text")] });
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requests, [[group, "Hello everyone"], [privateChat, "/hello"], [group, "!owner"]]);
+  assert.equal(sent.length, 3);
+  assert.deepEqual(sent.filter(x => x.jid === group).map(x => x.payload.text), ["Groq: Hello everyone", "Groq: !owner"]);
+  assert.deepEqual(sent.filter(x => x.jid === privateChat).map(x => x.payload.text), ["Groq: /hello"]);
+  assert.ok(sent.every(x => x.options.quoted));
+});
