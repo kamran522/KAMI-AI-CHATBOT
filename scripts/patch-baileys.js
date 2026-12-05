@@ -2,7 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
+const { spawnSync } = require("node:child_process");
 
 // Upstream issue #2810: the string "0" is truthy but means online.
 function patchSource(source) {
@@ -35,7 +35,8 @@ function main() {
     return;
   }
   // Check syntax before writing, then atomically replace the dependency file.
-  new vm.Script(patched, { filename: file });
+  const check = spawnSync(process.execPath, ["--input-type=module", "--check"], { input: patched, encoding: "utf8" });
+  if (check.error || check.status !== 0) throw new Error("Patched dependency failed syntax check: " + (check.error?.message || check.stderr));
   const temp = file + ".kami-" + process.pid;
   try {
     fs.writeFileSync(temp, patched, { mode: fs.statSync(file).mode, flag: "wx" });
