@@ -374,7 +374,7 @@ async function synthesizeVoiceReply(answer, { onRetry } = {}) {
       }],
       response_format: { type: "audio" },
       generation_config: {
-        speech_config: [{ voice: process.env.GEMINI_TTS_VOICE?.trim() || "Charon" }],
+        speech_config: [{ voice: process.env.GEMINI_TTS_VOICE?.trim() || "Kore" }],
       },
     },
     {

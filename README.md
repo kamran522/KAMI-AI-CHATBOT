@@ -103,7 +103,7 @@ Check the models exposed to your account in [Groq's model API documentation](htt
 
 **WhatsApp text:** When Groq is configured, the bot tries Gemini once and switches to Groq upon failure, without spending time on extra Gemini retries. Without Groq, the previous Gemini retry behavior is unchanged.
 
-**WhatsApp voice notes:** Gemini understands and answers voice notes first. If it fails, Groq Whisper transcribes the note and Groq chat generates the answer. Gemini Charon is used for speech synthesis. If synthesis, conversion or audio delivery fails, the generated answer is sent as text.
+**WhatsApp voice notes:** Gemini understands and answers voice notes first. If it fails, Groq Whisper transcribes the note and Groq chat generates the answer. Gemini Kore is used for speech synthesis. If synthesis, conversion or audio delivery fails, the generated answer is sent as text.
 
 Voice notes go to Gemini first and may be shared with Groq when Gemini fails. The bot does not save original audio files, but chat transcripts continue to be stored in `chat_history.json`. Different providers may charge separately and have different privacy policies.
 
@@ -140,7 +140,7 @@ The existing `GEMINI_API_KEY` or `key.json` is reused. Optional environment vari
 | --- | --- | --- |
 | `GEMINI_AUDIO_MODEL` | `GEMINI_MODEL` / `gemini-3.5-flash-lite` | Audio transcription |
 | `GEMINI_TTS_MODEL` | `gemini-3.8-flash-lite-tts` | Speech synthesis via Gemini Interactions API |
-| `GEMINI_TTS_VOICE` | `Charon` | Synthetic voice |
+| `GEMINI_TTS_VOICE` | `Kore` | Synthetic voice |
 
 Voice replies speak the complete generated answer rather than truncating it at a character limit. The bot also sends only the most recent four conversation turns to Gemini for voice notes and reuses the HTTPS connection between its AI and speech requests. Actual response time still depends on Gemini and WhatsApp. For diagnosis, check the `Voice-note timings (ms)` line in `pm2 logs kami-ai-chat-bot`.
 
@@ -289,3 +289,7 @@ Send a normal photo (JPEG, PNG or WebP, up to 8 MB) with or without a caption. W
 Uses the existing Gemini API key and model. Optionally set `GEMINI_IMAGE_MODEL` to a vision-capable Gemini model; it defaults to `GEMINI_MODEL` or the bot's existing default. Image bytes are sent to Gemini for analysis, kept in memory by the bot, and not written to chat history; captions and generated answers are saved as text. View-once image bytes are not analyzed. The text-only Groq fallback is disabled for image requests to avoid misleading replies. Image documents, stickers and quoted photos are not supported by this feature.
 
 Examples: send a screenshot with "Read this", or a photo with "Translate the visible text into English".
+
+### WhatsApp receive recovery (Baileys 6.7.24)
+
+`npm install` applies a narrow, version-checked workaround for the legacy Baileys `offline="0"` misclassification ([upstream report](https://github.com/WhiskeySockets/Baileys/issues/2810)). To reapply after an installation with scripts disabled, run `npm run fix:whatsapp`. The patch preserves actual offline/history messages as `append` and does not disable encryption checks or clear credentials. Recent sent messages are cached in memory for retries; they are not retained across process restarts. If initial synchronization is still stuck, check the linked device and re-pair only if needed. The patch does not repair corrupted Signal sessions. For diagnosis only, set `WA_FIRE_INIT_QUERIES=false` to bypass initialization queries, and restore the default after testing. Existing `GEMINI_TTS_VOICE` environment overrides take precedence over the restored Kore default.
