@@ -24,20 +24,44 @@ const { extractIncomingVoiceNote, validateVoiceNote, wavToWhatsAppVoiceNote } = 
 
 async function startKamiBot() {
   const { state, saveCreds } = await useMultiFileAuthState(`./${SESSION_NAME}`);
-  const { version } = await fetchLatestBaileysVersion();
+  let version;
+  try {
+    const result = await fetchLatestBaileysVersion();
+    if (!result.error) version = result.version;
+  } catch {
+    console.warn("WhatsApp version lookup failed; using Baileys default.");
+  }
+  const retryMessages = new Map();
+  const cacheKey = (key) => key?.remoteJid && key?.id ? `${key.remoteJid}:${key.id}` : null;
   const client = makeWASocket({
     logger: pino({ level: "silent" }),
     browser: [BOT_NAME, "Chrome", "120.0.0"],
-    version,
+    ...(version ? { version } : {}),
     auth: state,
+    fireInitQueries: process.env.WA_FIRE_INIT_QUERIES !== "false",
+    getMessage: async (key) => retryMessages.get(cacheKey(key)),
   });
 
+  // Store only recently sent message payloads in memory for WhatsApp retries.
+  async function sendAndRemember(...args) {
+    const sent = await client.sendMessage(...args);
+    const id = cacheKey(sent?.key);
+    if (id && sent.message) {
+      retryMessages.set(id, sent.message);
+      if (retryMessages.size > 100) retryMessages.delete(retryMessages.keys().next().value);
+    }
+    return sent;
+  }
+
+  let syncTimer;
+  let closed = false;
   // Responses are serialized per chat to keep conversation history in order.
   const pendingChats = new Map();
   // Prevent a repeated event from producing duplicate replies; bound memory usage.
   const recentMessages = new Set();
 
   client.ev.on("messages.upsert", (chatUpdate) => {
+    if (closed) return;
     // "append" is old chat history being synchronized, not a new message.
     if (chatUpdate.type && chatUpdate.type !== "notify") return;
     for (const message of chatUpdate.messages || []) {
@@ -67,11 +91,15 @@ async function startKamiBot() {
             // Voice-note conversations should contain audio replies only, not retry notices.
             if (voiceNote || hasNotifiedRetry) return;
             hasNotifiedRetry = true;
-            await client.sendMessage(
-              jid,
-              { text: "🔄 Updating, please wait... I'm retrying your message." },
-              { quoted: message }
-            );
+            try {
+              await sendAndRemember(
+                jid,
+                { text: "🔄 Updating, please wait... I'm retrying your message." },
+                { quoted: message }
+              );
+            } catch {
+              console.warn("Could not send retry notification; continuing AI recovery.");
+            }
           };
 
           if (voiceNote) {
@@ -102,7 +130,7 @@ async function startKamiBot() {
               stage = "WhatsApp audio delivery";
               stageStarted = Date.now();
               const startedSending = stageStarted;
-              await client.sendMessage(
+              await sendAndRemember(
                 jid,
                 { audio: ogg, ptt: true, mimetype: "audio/ogg; codecs=opus" },
                 { quoted: message }
@@ -119,7 +147,7 @@ async function startKamiBot() {
               );
               // Deliver the already-generated answer, without another AI request.
               for (const chunk of splitReply(answer)) {
-                await client.sendMessage(jid, { text: chunk }, { quoted: message });
+                await sendAndRemember(jid, { text: chunk }, { quoted: message });
               }
             }
           } else if (image) {
@@ -130,19 +158,19 @@ async function startKamiBot() {
             );
             const answer = await generateImageReply(jid, photo, mimeType, text, { onRetry });
             for (const chunk of splitReply(answer)) {
-              await client.sendMessage(jid, { text: chunk }, { quoted: message });
+              await sendAndRemember(jid, { text: chunk }, { quoted: message });
             }
           } else {
             // Keep automatic text replies unchanged.
             const answer = await generateGeminiReply(jid, text, { onRetry });
             for (const chunk of splitReply(answer)) {
-              await client.sendMessage(jid, { text: chunk }, { quoted: message });
+              await sendAndRemember(jid, { text: chunk }, { quoted: message });
             }
           }
         } catch (error) {
           console.error("Gemini auto-reply failed:", describeGeminiError(error));
           try {
-            await client.sendMessage(jid, { text: getSafeErrorReply(error) }, { quoted: message });
+            await sendAndRemember(jid, { text: getSafeErrorReply(error) }, { quoted: message });
           } catch (sendError) {
             console.error("Could not send error reply:", sendError.message);
           }
@@ -155,16 +183,31 @@ async function startKamiBot() {
     }
   });
 
-  client.ev.on("creds.update", saveCreds);
-  client.ev.on("connection.update", async ({ connection, lastDisconnect, qr }) => {
+  client.ev.on("creds.update", () => {
+    Promise.resolve().then(saveCreds).catch(() => console.error("Could not persist WhatsApp credentials; check session directory permissions."));
+  });
+  client.ev.on("connection.update", async ({ connection, lastDisconnect, qr, receivedPendingNotifications }) => {
+    if (receivedPendingNotifications === true) {
+      clearTimeout(syncTimer);
+      console.info("WhatsApp pending notification sync completed.");
+    }
     if (qr) {
       console.log("Scan this QR code in WhatsApp > Linked Devices:");
       qrcode.generate(qr, { small: true });
     }
     if (connection === "open") {
+      clearTimeout(syncTimer);
+      if (receivedPendingNotifications !== true) {
+        syncTimer = setTimeout(() => {
+          if (client.ev.isBuffering?.()) {
+            console.warn("WhatsApp event buffer still active after 45s; pending sync may be stuck. Check linked device before re-pairing.");
+          }
+        }, 45000);
+        syncTimer.unref?.();
+      }
       console.log(`${BOT_NAME} connected. Owner: ${OWNER_NAME}, WhatsApp: +${OWNER_PHONE}`);
       try {
-        await client.sendMessage(`${OWNER_PHONE}@s.whatsapp.net`, {
+        await sendAndRemember(`${OWNER_PHONE}@s.whatsapp.net`, {
           text: `${BOT_NAME} started!\nOwner: ${OWNER_NAME}\nWhatsApp: +${OWNER_PHONE}\nAuto-reply: ON (text, voice notes and images)`,
         });
       } catch (error) {
@@ -172,17 +215,29 @@ async function startKamiBot() {
       }
     }
     if (connection === "close") {
+      if (closed) return;
+      closed = true;
+      clearTimeout(syncTimer);
       const reason = lastDisconnect?.error?.output?.statusCode;
       if ([DisconnectReason.loggedOut, DisconnectReason.badSession, DisconnectReason.connectionReplaced].includes(reason)) {
         console.error("Session ended or replaced. Please log in again if necessary.");
         return;
       }
       console.log("WhatsApp connection closed. Reconnecting...");
-      setTimeout(() => startKamiBot().catch(console.error), 2000);
+      const reconnect = (delay) => setTimeout(() => {
+        startKamiBot().catch(() => {
+          console.error("WhatsApp reconnect failed; retrying.");
+          reconnect(Math.min(delay * 2, 60000));
+        });
+      }, delay);
+      reconnect(2000);
     }
   });
   return client;
 }
 
-if (require.main === module) startKamiBot().catch(console.error);
+if (require.main === module) startKamiBot().catch(() => {
+  console.error("WhatsApp startup failed; check configuration and session directory.");
+  process.exitCode = 1;
+});
 module.exports = { startKamiBot };

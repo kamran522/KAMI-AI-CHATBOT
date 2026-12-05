@@ -85,15 +85,19 @@ test("invalid model does not retry and returns a useful WhatsApp error message",
 test("WhatsApp sends a progress message before a recovered Gemini response", async () => {
   const ev = new EventEmitter();
   const sent = [];
+  let socketConfig;
   const socket = {
     ev,
-    sendMessage: async (jid, payload, options) => { sent.push({ jid, payload, options }); },
+    sendMessage: async (jid, payload, options) => {
+      sent.push({ jid, payload, options });
+      return { key: { remoteJid: jid, id: `sent-${sent.length}` }, message: { conversation: payload.text } };
+    },
   };
   const realLoad = Module._load;
   Module._load = function (name, ...args) {
     if (name === "@adiwajshing/baileys") {
       return {
-        default: () => socket,
+        default: (config) => { socketConfig = config; return socket; },
         useMultiFileAuthState: async () => ({ state: {}, saveCreds: () => {} }),
         fetchLatestBaileysVersion: async () => ({ version: [1, 2, 3] }),
         DisconnectReason: { loggedOut: 401, badSession: 500, connectionReplaced: 440 },
@@ -134,4 +138,9 @@ test("WhatsApp sends a progress message before a recovered Gemini response", asy
   assert.match(sent[0].payload.text, /Updating, please wait/);
   assert.equal(sent[1].payload.text, "Recovered answer");
   assert.ok(sent.every((message) => message.options.quoted === incoming));
+  assert.deepEqual(await socketConfig.getMessage({ remoteJid: incoming.key.remoteJid, id: "sent-2" }), { conversation: "Recovered answer" });
+  assert.equal(await socketConfig.getMessage({ remoteJid: "other@s.whatsapp.net", id: "sent-2" }), undefined);
+  ev.emit("messages.upsert", { type: "append", messages: [{ ...incoming, key: { ...incoming.key, id: "old" } }] });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sent.length, 2);
 });
