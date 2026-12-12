@@ -69,7 +69,8 @@ async function generateGroqReply(text, history = [], prompt = "", {
   const model = image ? (explicitModel || "qwen/qwen3.8-27b") : getSelectedGroqModel();
   const messages = [
     { role: "system", content: String(prompt) +
-      (voiceReply ? "\nReply in the same language as the speaker. Be short, natural, and suitable for spoken audio." : "") },
+      "\nDefault response language: Roman Urdu (Urdu written in the Latin alphabet). Reply in natural Roman Urdu regardless of the input language, unless the user explicitly requests another language or script. Keep code, proper names, and requested quotations in their original form." +
+      (voiceReply ? "\nBe short, natural, and suitable for spoken audio." : "") },
     ...history.filter((item) => typeof item?.content === "string" &&
       ["user", "assistant"].includes(item.role))
       .slice(-20).map(({ role, content }) => ({ role, content })),

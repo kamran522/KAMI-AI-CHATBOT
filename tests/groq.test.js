@@ -81,6 +81,10 @@ for (const status of [401, 429, 503]) {
         assert.equal(f.requests.length, 2);
         assert.match(f.requests[0][0], /generativelanguage/);
         assert.match(f.requests[1][0], /api.groq.com/);
+        const system = f.requests[1][1].messages[0];
+        assert.equal(system.role, "system");
+        assert.match(system.content, /Default response language: Roman Urdu/);
+        assert.match(system.content, /unless the user explicitly requests another language or script/);
       } finally { f.cleanup(); }
     });
   });
@@ -107,6 +111,10 @@ test("Groq transcribes and answers when Gemini audio fails", async () => {
     try {
       assert.equal(await f.bot.generateVoiceAnswer("chat", Buffer.from("audio"), "audio/ogg"), "Hi");
       assert.equal(f.requests.length, 2);
+      const system = f.requests[1][1].messages[0].content;
+      assert.match(system, /Default response language: Roman Urdu/);
+      assert.match(system, /suitable for spoken audio/);
+      assert.doesNotMatch(system, /Reply in the same language as the speaker/);
     } finally { f.cleanup(); globalThis.fetch = original; }
   });
 });
@@ -183,6 +191,7 @@ test("image failure uses a vision-capable Groq model with original image bytes",
       if (url.includes("generativelanguage")) throw Object.assign(new Error("busy"), { response: { status: 503 } });
       assert.equal(body.model, process.env.GROQ_VISION_MODEL?.trim() || "qwen/qwen3.8-27b");
       assert.equal(body.messages.at(-1).content[1].image_url.url, "data:image/jpeg;base64," + photo.toString("base64"));
+      assert.match(body.messages[0].content, /Default response language: Roman Urdu/);
       return { data: { choices: [{ message: { content: "Photo answer" } }] } };
     });
     try {
