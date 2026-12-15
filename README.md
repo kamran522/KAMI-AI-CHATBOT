@@ -307,3 +307,37 @@ For missing replies, enable privacy-conscious receive diagnostics with `WA_RECEI
 ### Voice synthesis recovery
 
 Gemini TTS uses a minimal single-speaker request by default (set `GEMINI_TTS_STYLE` to opt into delivery-style annotations). For a recognized HTTP 400 request configuration error, HTTP 404 or HTTP 429, the bot attempts one minimal request with an alternate Gemini 3.8 TTS model, preserving the original answer and configured voice. Explicit content blocks and unclassified HTTP 400 errors are not retried or sent to another provider; the existing text fallback is used. Recognized configuration errors may use the existing Groq backup when available. Live voice timing logs identify the successful speech provider. Set `GEMINI_TTS_BACKUP_MODEL` to override the alternate model. The original AI answer is not regenerated. `npm run check:voice` now identifies the speech provider; use `npm run check:voice -- "Assalam o alaikum, aap kaise hain?"` to test representative non-private text. Recovery may add latency and API usage.
+
+
+### Offline speech synthesis on Linux (Kali or Ubuntu)
+
+Install the native CPU speech engine and encoder:
+
+```bash
+sudo apt update
+sudo apt install -y espeak-ng ffmpeg
+espeak-ng --voices
+VOICE_TTS_PROVIDER=local npm run check:voice -- "Hello. This voice is generated locally."
+VOICE_TTS_PROVIDER=local npm run check:voice -- "السلام علیکم۔ یہ آواز مقامی طور پر تیار کی گئی ہے۔"
+```
+
+Enable local TTS in PM2:
+
+```bash
+VOICE_TTS_PROVIDER=local LOCAL_TTS_VOICE=auto pm2 restart kami-ai-chat-bot --update-env
+pm2 save
+```
+
+Local mode sends no speech synthesis requests to Gemini or Groq. Gemini or Groq still understands the incoming voice note and generates the detailed answer, so an AI API key and internet are still required for the overall bot. The complete answer is streamed to eSpeak NG over stdin, and its WAV output is converted to one WhatsApp OGG/Opus voice note in memory. There is no 200-character API restriction. Existing 16 MB WAV and 8 MB OGG safety bounds still apply; a failed local synthesis returns complete text rather than partial audio.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| VOICE_TTS_PROVIDER | cloud | Set to local to use only eSpeak NG; cloud restores existing Gemini/Groq speech |
+| LOCAL_TTS_VOICE | auto | Urdu-script text uses ur+f3, Devanagari uses hi+f3, other text uses en+f3; set a supported eSpeak voice explicitly for other languages |
+| LOCAL_TTS_SPEED | 155 | Words per minute (100–250) |
+| LOCAL_TTS_TIMEOUT_MS | 60000 | Local synthesis deadline (3000–120000 ms) |
+| LOCAL_TTS_BIN | espeak-ng | Trusted local executable |
+
+Urdu voice answers are requested in Urdu script in local mode; normal text replies retain their existing language settings. Automatic script selection cannot distinguish every language. The f3 variant sounds feminine but robotic, not like Gemini Kore. Balochi pronunciation is not guaranteed. Local TTS uses no GPU, API key or speech quota.
+
+To restore cloud speech, run `VOICE_TTS_PROVIDER=cloud pm2 restart kami-ai-chat-bot --update-env` and `pm2 save`.

@@ -257,7 +257,9 @@ async function generateGeminiVoiceAnswer(chatId, audioBuffer, mimeType, { onRetr
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
     {
       systemInstruction: {
-        parts: [{ text: loadPrompt() + "\n" + VOICE_ANSWER_INSTRUCTION }],
+        parts: [{ text: loadPrompt() + "\n" + VOICE_ANSWER_INSTRUCTION +
+          (process.env.VOICE_TTS_PROVIDER?.trim().toLowerCase() === "local"
+            ? "\nFor local speech, write Urdu answers in standard Urdu script, not Roman Urdu. Preserve the full explanation and respect an explicitly requested language or script." : "") }],
       },
       contents,
       generationConfig: {
@@ -412,6 +414,15 @@ function ttsFailureLabel(error) {
 
 async function synthesizeVoiceReply(answer, { onRetry, onProvider } = {}) {
   const text = getSpeechText(answer);
+  const mode = process.env.VOICE_TTS_PROVIDER?.trim().toLowerCase() || "cloud";
+  if (mode === "local") {
+    // Explicit local mode never calls a cloud speech endpoint.
+    const { synthesizeLocalSpeech } = require("./local-tts");
+    const wav = await synthesizeLocalSpeech(text);
+    onProvider?.("Local eSpeak NG");
+    return wav;
+  }
+  if (mode !== "cloud") throw new Error("VOICE_TTS_INVALID_PROVIDER");
   const model = process.env.GEMINI_TTS_MODEL?.trim() || DEFAULT_TTS_MODEL;
   const backup = process.env.GEMINI_TTS_BACKUP_MODEL?.trim() ||
     (model === BACKUP_TTS_MODEL ? DEFAULT_TTS_MODEL : BACKUP_TTS_MODEL);

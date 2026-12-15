@@ -70,7 +70,9 @@ async function generateGroqReply(text, history = [], prompt = "", {
   const messages = [
     { role: "system", content: String(prompt) +
       "\nDefault response language: Roman Urdu (Urdu written in the Latin alphabet). Reply in natural Roman Urdu regardless of the input language, unless the user explicitly requests another language or script. Keep code, proper names, and requested quotations in their original form." +
-      (voiceReply ? "\nGive a complete explanation of every part of the question, with relevant reasoning, examples and steps where useful. Match depth to the question; keep greetings short but do not shorten detailed questions to one or two sentences. This overrides general brevity preferences, not safety or factual accuracy. Use natural prose suitable for spoken audio in one voice note, without unnecessary repetition or markdown." : "") },
+      (voiceReply ? "\nGive a complete explanation of every part of the question, with relevant reasoning, examples and steps where useful. Match depth to the question; keep greetings short but do not shorten detailed questions to one or two sentences. This overrides general brevity preferences, not safety or factual accuracy. Use natural prose suitable for spoken audio in one voice note, without unnecessary repetition or markdown." : "") +
+      (voiceReply && process.env.VOICE_TTS_PROVIDER?.trim().toLowerCase() === "local"
+        ? "\nFor local speech, write Urdu answers in standard Urdu script, not Roman Urdu. Preserve the complete explanation and respect an explicitly requested language or script." : "") },
     ...history.filter((item) => typeof item?.content === "string" &&
       ["user", "assistant"].includes(item.role))
       .slice(-20).map(({ role, content }) => ({ role, content })),

@@ -1,0 +1,62 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
+const { PassThrough, Writable } = require("node:stream");
+const { spawnSync } = require("node:child_process");
+const { synthesizeLocalSpeech, selectVoice, normalizeWav } = require("../local-tts");
+const { wavToWhatsAppVoiceNote } = require("../voice");
+
+function wavFixture() {
+  const wav = Buffer.alloc(48);
+  wav.write("RIFF", 0); wav.writeUInt32LE(0x7ffff024, 4);
+  wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(22050, 24); wav.writeUInt32LE(44100, 28);
+  wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+  wav.write("data", 36); wav.writeUInt32LE(0x7ffff000, 40);
+  return wav;
+}
+
+test("local voice selection and WAV stream size repair", () => {
+  assert.equal(selectVoice("السلام علیکم", "auto"), "ur+f3");
+  assert.equal(selectVoice("Hello", "auto"), "en+f3");
+  assert.equal(selectVoice("Hello", "en-gb+f2"), "en-gb+f2");
+  assert.throws(() => selectVoice("Hello", "-m; bad"), /LOCAL_TTS_INVALID_VOICE/);
+  const wav = normalizeWav(wavFixture());
+  assert.equal(wav.readUInt32LE(4), 40);
+  assert.equal(wav.readUInt32LE(40), 4);
+});
+
+test("local synthesis preserves complete text over stdin without shell or network", async () => {
+  const text = "Detailed explanation with examples. ".repeat(80).trim();
+  let received = "";
+  const result = await synthesizeLocalSpeech(text, {
+    spawnImpl(command, args, opts) {
+      assert.equal(opts.shell, false);
+      assert.ok(args.includes("--stdin"));
+      assert.ok(!args.includes(text));
+      const child = new EventEmitter();
+      child.stdout = new PassThrough(); child.stderr = new PassThrough();
+      child.kill = () => {};
+      child.stdin = new Writable({
+        write(chunk, enc, cb) { received += chunk.toString(); cb(); },
+        final(cb) {
+          cb();
+          queueMicrotask(() => { child.stdout.end(wavFixture()); child.emit("close", 0); });
+        },
+      });
+      return child;
+    }
+  });
+  assert.equal(received, text);
+  assert.equal(result.readUInt32LE(40), 4);
+});
+
+test("installed eSpeak NG produces a real WhatsApp OGG note", {
+  skip: spawnSync("espeak-ng", ["--version"]).status !== 0 || spawnSync("ffmpeg", ["-version"]).status !== 0,
+}, async () => {
+  const wav = await synthesizeLocalSpeech("This is a complete local speech test.");
+  const ogg = await wavToWhatsAppVoiceNote(wav);
+  assert.equal(ogg.toString("ascii", 0, 4), "OggS");
+});
