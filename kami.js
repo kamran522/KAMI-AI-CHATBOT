@@ -9,6 +9,7 @@ const { getGroqApiKey, generateGroqReply, transcribeGroqVoiceNote, synthesizeGro
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const MAX_HISTORY_MESSAGES = 20;
 const DEFAULT_TTS_MODEL = "gemini-3.8-flash-lite-tts";
+const BACKUP_TTS_MODEL = "gemini-3.8-flash-tts";
 const VOICE_HISTORY_MESSAGES = 8;
 // Reuse TLS connections across the two Gemini requests on Node.js 18 and later.
 const voiceHttpsAgent = new https.Agent({ keepAlive: true, maxSockets: 8, maxFreeSockets: 4 });
@@ -369,29 +370,93 @@ function extractTtsWav(data) {
   }
   return audio;
 }
-async function synthesizeVoiceReply(answer, { onRetry } = {}) {
-  try {
-    return await synthesizeGeminiSpeech(answer, { onRetry });
-  } catch (error) {
-    if (!shouldFallbackToGroq(error)) throw error;
-    console.info("Gemini TTS unavailable; trying Groq female speech backup.");
-    return synthesizeGroqSpeech(getSpeechText(answer));
-  }
+// Interactions errors can use string error codes instead of Gemini's usual
+// status/message shape. Never route a content rejection to another TTS model.
+function isTtsContentBlock(error) {
+  const details = error?.response?.data?.error;
+  const signals = [details?.code, details?.status, details?.message,
+    error?.geminiFinishReason, error?.message].filter(x => typeof x === "string").join(" ");
+  return Boolean(error?.geminiSafetyBlocked) ||
+    /content[ _-]?(?:blocked|filter|policy)|safety|prohibited|blocklist|\bspii\b|policy|moderation|responsible.ai|refusal|unsafe/i.test(signals);
 }
 
-async function synthesizeGeminiSpeech(answer, { onRetry } = {}) {
+function isTtsConfigurationError(error) {
+  const details = error?.response?.data?.error;
+  const message = String(details?.message || "");
+  return error?.response?.status === 400 && !isTtsContentBlock(error) &&
+    /(?:unknown|unsupported|unrecognized|invalid|not supported|does not support|not available).{0,100}(?:parameter|field|annotation|speech_config|speech_metadata|voice|model)|(?:parameter|field|annotation|speech_config|speech_metadata|voice|model).{0,100}(?:unknown|unsupported|unrecognized|invalid|not supported|does not support|not available)/i.test(message);
+}
+
+function ttsFailureLabel(error) {
+  const status = error?.response?.status;
+  const details = error?.response?.data?.error;
+  // Structured codes only: do not print transcript, response bodies or keys.
+  const knownCodes = new Set(["invalid_request", "content_blocked", "not_found", "rate_limit_exceeded",
+    "permission_denied", "internal_error", "INVALID_ARGUMENT", "PERMISSION_DENIED", "RESOURCE_EXHAUSTED"]);
+  const code = [details?.code, details?.status].find(value => knownCodes.has(value));
+  return [status ? "HTTP " + status : "No HTTP response", code,
+    isTtsContentBlock(error) ? "content rejection" : isTtsConfigurationError(error) ? "configuration rejection" : null]
+    .filter(Boolean).join("; ");
+}
+
+async function synthesizeVoiceReply(answer, { onRetry, onProvider } = {}) {
+  const text = getSpeechText(answer);
+  const model = process.env.GEMINI_TTS_MODEL?.trim() || DEFAULT_TTS_MODEL;
+  const backup = process.env.GEMINI_TTS_BACKUP_MODEL?.trim() ||
+    (model === BACKUP_TTS_MODEL ? DEFAULT_TTS_MODEL : BACKUP_TTS_MODEL);
+  let error;
+  try {
+    const wav = await synthesizeGeminiSpeech(text, { onRetry, model });
+    onProvider?.("Gemini " + model);
+    return wav;
+  } catch (failure) {
+    error = failure;
+    console.warn("Gemini TTS primary failed:", ttsFailureLabel(error));
+  }
+
+  if (isTtsContentBlock(error)) throw error;
+  // For a non-content HTTP 400, retry once using a minimal request and the
+  // alternate Gemini model. Preserve the original text and configured voice.
+  // Unknown 400s may be content-related; only explicitly identified request
+  // configuration failures qualify for cross-provider recovery.
+  const allowConfigFallback = isTtsConfigurationError(error);
+  if (error?.response?.status === 400 || error?.response?.status === 404) {
+    try {
+      const wav = await synthesizeGeminiSpeech(text, { onRetry, model: backup, minimal: true });
+      onProvider?.("Gemini " + backup);
+      console.info("Gemini TTS recovered with minimal backup request.");
+      return wav;
+    } catch (failure) {
+      console.warn("Gemini TTS backup failed:", ttsFailureLabel(failure));
+      if (isTtsContentBlock(failure)) throw failure;
+      // Preserve an ambiguous 400 instead of forwarding it to a different
+      // provider even if the second attempt has a transient failure.
+      if (error?.response?.status === 400 && !allowConfigFallback) throw error;
+      error = failure;
+    }
+  }
+
+  if (!shouldFallbackToGroq(error) &&
+      !(getGroqApiKey() && isTtsConfigurationError(error))) throw error;
+  console.info("Gemini TTS unavailable; trying Groq female speech backup.");
+  const wav = await synthesizeGroqSpeech(text);
+  onProvider?.("Groq");
+  return wav;
+}
+
+async function synthesizeGeminiSpeech(answer, { onRetry, model = DEFAULT_TTS_MODEL, minimal = false } = {}) {
   const apiKey = loadApiKey();
   if (!apiKey) throw new Error("GEMINI_API_KEY_MISSING");
   const response = await postGeminiWithRetry(
     "https://generativelanguage.googleapis.com/v1beta/interactions",
     {
-      model: process.env.GEMINI_TTS_MODEL?.trim() || DEFAULT_TTS_MODEL,
+      model,
       input: [{
         type: "user_input",
         content: [{
           type: "text",
           text: getSpeechText(answer),
-          annotations: [{ type: "speech_metadata", style: "Natural, clear, conversational" }],
+          ...(!minimal ? { annotations: [{ type: "speech_metadata", style: "Natural, clear, conversational" }] } : {}),
         }],
       }],
       response_format: { type: "audio" },
@@ -401,7 +466,6 @@ async function synthesizeGeminiSpeech(answer, { onRetry } = {}) {
     },
     {
       headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      // Do not allow two more long retries on speech synthesis: prefer a fast text fallback.
       timeout: Math.min(60000, Math.max(3000, Number(process.env.VOICE_TTS_TIMEOUT_MS) || 25000)),
       maxContentLength: 12 * 1024 * 1024,
       httpsAgent: voiceHttpsAgent,
@@ -409,7 +473,14 @@ async function synthesizeGeminiSpeech(answer, { onRetry } = {}) {
     onRetry,
     0
   );
-  return extractTtsWav(response.data);
+  // A completed HTTP request can still contain an explicit refusal.
+  const data = response.data;
+  if (data?.error || data?.status === "failed" || data?.status === "cancelled") {
+    const error = new Error("GEMINI_TTS_INTERACTION_FAILED");
+    error.response = { data };
+    throw error;
+  }
+  return extractTtsWav(data);
 }
 
 function splitReply(answer, limit = 3500) {

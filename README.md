@@ -303,3 +303,7 @@ For missing replies, enable privacy-conscious receive diagnostics with `WA_RECEI
 - `GROQ_VISION_MODEL` defaults to `qwen/qwen3.8-27b`.
 - `GROQ_TTS_MODEL` defaults to `canopylabs/orpheus-v1-english`, `GROQ_TTS_VOICE` defaults to `autumn` (female). If explicitly selecting the Saudi Arabic model, the default voice is `noura`. Groq speech is limited to 200 characters and supported languages; the Latin-script check is not a language detector and Roman Urdu/Balochi pronunciation is not guaranteed. Unsupported or failed speech returns the complete answer as text, without truncation. Gemini Kore remains the primary voice.
 - Gemini is attempted first for every request; the existing timeout overrides bound the primary attempt when Groq is configured. Both services require valid keys and model access.
+
+### Voice synthesis recovery
+
+For Gemini TTS HTTP 400 or 404, the bot attempts one minimal request with an alternate Gemini 3.8 TTS model, preserving the original answer and configured voice. Explicit content blocks are not retried or routed to another speech provider. An ambiguous HTTP 400 that fails Gemini recovery remains a text reply; recognized request configuration errors may use the existing Groq backup when available. Set `GEMINI_TTS_BACKUP_MODEL` to override the alternate model. The original AI answer is not regenerated. `npm run check:voice` now identifies the speech provider; use `npm run check:voice -- "Assalam o alaikum, aap kaise hain?"` to test representative non-private text. Recovery may add latency and API usage.

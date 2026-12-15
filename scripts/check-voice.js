@@ -9,12 +9,15 @@ async function main() {
   const started = Date.now();
   let stage = "Gemini TTS";
   try {
-    const wav = await synthesizeVoiceReply("Hello. KAMI voice replies are working.");
+    let provider = "unknown";
+    const wav = await synthesizeVoiceReply(process.argv.slice(2).join(" ") || "Hello. KAMI voice replies are working.", {
+      onProvider: name => { provider = name; },
+    });
     const ttsMs = Date.now() - started;
     stage = "FFmpeg OGG/Opus conversion";
     const ogg = await wavToWhatsAppVoiceNote(wav);
     console.log("VOICE CHECK PASSED");
-    console.log(`Gemini TTS: ${ttsMs} ms; WhatsApp OGG/Opus: ${Date.now() - started - ttsMs} ms`);
+    console.log(`Speech provider: ${provider}; TTS: ${ttsMs} ms; WhatsApp OGG/Opus: ${Date.now() - started - ttsMs} ms`);
     console.log(`Generated ${ogg.length} bytes of audio (not saved to disk).`);
   } catch (error) {
     console.error(`VOICE CHECK FAILED at ${stage}: ${describeGeminiError(error)}`);

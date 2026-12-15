@@ -314,3 +314,65 @@ test("Gemini TTS parses both Interactions audio shapes and rejects bad audio", a
   }
 });
 
+
+function ttsHttpError(status, code, message) {
+  return Object.assign(new Error("Request failed with status code " + status), {
+    response: { status, data: { error: { code, message } } },
+  });
+}
+
+test("TTS HTTP 400 recovers with a minimal alternate Gemini request and preserves full text and voice", async () => {
+  await withTestKey(async () => {
+    const wav = makeWav(), calls = [], providers = [];
+    const fixture = makeGeminiFixture(async (url, body) => {
+      calls.push(body);
+      if (calls.length === 1) throw ttsHttpError(400, "invalid_request", "Unknown annotation speech_metadata");
+      return { data: { output_audio: { data: wav.toString("base64") } } };
+    });
+    try {
+      const answer = "سلام، آپ کیسے ہیں؟";
+      assert.deepEqual(await fixture.api.synthesizeVoiceReply(answer, { onProvider: p => providers.push(p) }), wav);
+      assert.equal(calls.length, 2);
+      assert.notEqual(calls[0].model, calls[1].model);
+      assert.equal(calls[1].input[0].content[0].text, answer);
+      assert.equal(calls[1].input[0].content[0].annotations, undefined);
+      assert.deepEqual(calls[1].generation_config, calls[0].generation_config);
+      assert.deepEqual(providers, ["Gemini " + calls[1].model]);
+    } finally { fixture.cleanup(); }
+  });
+});
+
+test("TTS content_blocked is not retried or sent to another provider", async () => {
+  await withTestKey(async () => {
+    let calls = 0;
+    const fixture = makeGeminiFixture(async () => {
+      calls++;
+      throw ttsHttpError(400, "content_blocked", "Request refused");
+    });
+    try {
+      await assert.rejects(fixture.api.synthesizeVoiceReply("Hello"), /400/);
+      assert.equal(calls, 1);
+    } finally { fixture.cleanup(); }
+  });
+});
+
+test("ambiguous TTS 400 does not cross providers after bounded Gemini recovery", async () => {
+  await withTestKey(async () => {
+    const original = process.env.GROQ_API_KEY;
+    process.env.GROQ_API_KEY = "test-groq-key";
+    let calls = 0;
+    const fixture = makeGeminiFixture(async url => {
+      assert.match(url, /generativelanguage/);
+      calls++;
+      throw ttsHttpError(calls === 1 ? 400 : 503, undefined, undefined);
+    });
+    try {
+      await assert.rejects(fixture.api.synthesizeVoiceReply("Hello"), /400/);
+      assert.equal(calls, 2);
+    } finally {
+      fixture.cleanup();
+      if (original === undefined) delete process.env.GROQ_API_KEY;
+      else process.env.GROQ_API_KEY = original;
+    }
+  });
+});
