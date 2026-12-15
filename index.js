@@ -155,7 +155,10 @@ async function startKamiBot() {
             let stageStarted = Date.now();
             try {
               const startedSpeech = stageStarted;
-              const wav = await synthesizeVoiceReply(answer, { onRetry });
+              let speechProvider = "unknown";
+              const wav = await synthesizeVoiceReply(answer, {
+                onRetry, onProvider: name => { speechProvider = name; },
+              });
               const ttsMs = Date.now() - startedSpeech;
               stage = "FFmpeg OGG/Opus encoding";
               stageStarted = Date.now();
@@ -171,7 +174,7 @@ async function startKamiBot() {
                 { quoted: message }
               );
               console.info(
-                `Voice-note timings (ms): download=${downloadedMs}, ai=${aiMs}, tts=${ttsMs}, ` +
+                `Voice-note timings (ms): provider=${speechProvider}, download=${downloadedMs}, ai=${aiMs}, tts=${ttsMs}, ` +
                 `encode=${encodeMs}, send=${Date.now() - startedSending}`
               );
               // Successful voice replies do not need duplicate text.

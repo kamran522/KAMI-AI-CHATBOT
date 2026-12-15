@@ -356,7 +356,7 @@ test("TTS content_blocked is not retried or sent to another provider", async () 
   });
 });
 
-test("ambiguous TTS 400 does not cross providers after bounded Gemini recovery", async () => {
+test("ambiguous TTS 400 does not retry or cross providers", async () => {
   await withTestKey(async () => {
     const original = process.env.GROQ_API_KEY;
     process.env.GROQ_API_KEY = "test-groq-key";
@@ -364,15 +364,54 @@ test("ambiguous TTS 400 does not cross providers after bounded Gemini recovery",
     const fixture = makeGeminiFixture(async url => {
       assert.match(url, /generativelanguage/);
       calls++;
-      throw ttsHttpError(calls === 1 ? 400 : 503, undefined, undefined);
+      throw ttsHttpError(400, undefined, undefined);
     });
     try {
       await assert.rejects(fixture.api.synthesizeVoiceReply("Hello"), /400/);
-      assert.equal(calls, 2);
+      assert.equal(calls, 1);
     } finally {
       fixture.cleanup();
       if (original === undefined) delete process.env.GROQ_API_KEY;
       else process.env.GROQ_API_KEY = original;
+    }
+  });
+});
+
+test("TTS recognizes JSON-string policy errors and does not retry", async () => {
+  await withTestKey(async () => {
+    let calls = 0;
+    const fixture = makeGeminiFixture(async () => {
+      calls++;
+      throw Object.assign(new Error("Request failed with status code 400"), {
+        response: { status: 400, data: JSON.stringify({ error: { code: "content_blocked" } }) },
+      });
+    });
+    try {
+      await assert.rejects(fixture.api.synthesizeVoiceReply("Hello"), /400/);
+      assert.equal(calls, 1);
+    } finally { fixture.cleanup(); }
+  });
+});
+
+test("TTS sends a minimal default request, with speech style as an explicit opt-in", async () => {
+  await withTestKey(async () => {
+    const saved = process.env.GEMINI_TTS_STYLE;
+    const calls = [], wav = makeWav();
+    const fixture = makeGeminiFixture(async (url, body) => {
+      calls.push(body);
+      return { data: { output_audio: { data: wav.toString("base64") } } };
+    });
+    try {
+      delete process.env.GEMINI_TTS_STYLE;
+      await fixture.api.synthesizeVoiceReply("Assalam o alaikum");
+      assert.equal(calls[0].input[0].content[0].annotations, undefined);
+      process.env.GEMINI_TTS_STYLE = "Natural";
+      await fixture.api.synthesizeVoiceReply("Assalam o alaikum");
+      assert.equal(calls[1].input[0].content[0].annotations[0].style, "Natural");
+    } finally {
+      fixture.cleanup();
+      if (saved === undefined) delete process.env.GEMINI_TTS_STYLE;
+      else process.env.GEMINI_TTS_STYLE = saved;
     }
   });
 });

@@ -372,16 +372,24 @@ function extractTtsWav(data) {
 }
 // Interactions errors can use string error codes instead of Gemini's usual
 // status/message shape. Never route a content rejection to another TTS model.
+function ttsErrorDetails(error) {
+  let data = error?.response?.data;
+  if (typeof data === "string") {
+    try { data = JSON.parse(data); } catch { return { message: data }; }
+  }
+  return data?.error || data || {};
+}
 function isTtsContentBlock(error) {
-  const details = error?.response?.data?.error;
-  const signals = [details?.code, details?.status, details?.message,
+  const details = ttsErrorDetails(error);
+  const signals = [details?.code, details?.status, details?.message, details?.reason,
+    ...((Array.isArray(details?.details) ? details.details : []).map(item => item?.reason)),
     error?.geminiFinishReason, error?.message].filter(x => typeof x === "string").join(" ");
   return Boolean(error?.geminiSafetyBlocked) ||
     /content[ _-]?(?:blocked|filter|policy)|safety|prohibited|blocklist|\bspii\b|policy|moderation|responsible.ai|refusal|unsafe/i.test(signals);
 }
 
 function isTtsConfigurationError(error) {
-  const details = error?.response?.data?.error;
+  const details = ttsErrorDetails(error);
   const message = String(details?.message || "");
   return error?.response?.status === 400 && !isTtsContentBlock(error) &&
     /(?:unknown|unsupported|unrecognized|invalid|not supported|does not support|not available).{0,100}(?:parameter|field|annotation|speech_config|speech_metadata|voice|model)|(?:parameter|field|annotation|speech_config|speech_metadata|voice|model).{0,100}(?:unknown|unsupported|unrecognized|invalid|not supported|does not support|not available)/i.test(message);
@@ -389,13 +397,14 @@ function isTtsConfigurationError(error) {
 
 function ttsFailureLabel(error) {
   const status = error?.response?.status;
-  const details = error?.response?.data?.error;
+  const details = ttsErrorDetails(error);
   // Structured codes only: do not print transcript, response bodies or keys.
   const knownCodes = new Set(["invalid_request", "content_blocked", "not_found", "rate_limit_exceeded",
     "permission_denied", "internal_error", "INVALID_ARGUMENT", "PERMISSION_DENIED", "RESOURCE_EXHAUSTED"]);
   const code = [details?.code, details?.status].find(value => knownCodes.has(value));
   return [status ? "HTTP " + status : "No HTTP response", code,
-    isTtsContentBlock(error) ? "content rejection" : isTtsConfigurationError(error) ? "configuration rejection" : null]
+    isTtsContentBlock(error) ? "content rejection" : isTtsConfigurationError(error) ? "configuration rejection" :
+      status === 400 ? "unclassified bad request" : null]
     .filter(Boolean).join("; ");
 }
 
@@ -406,7 +415,7 @@ async function synthesizeVoiceReply(answer, { onRetry, onProvider } = {}) {
     (model === BACKUP_TTS_MODEL ? DEFAULT_TTS_MODEL : BACKUP_TTS_MODEL);
   let error;
   try {
-    const wav = await synthesizeGeminiSpeech(text, { onRetry, model });
+    const wav = await synthesizeGeminiSpeech(text, { onRetry, model, minimal: !process.env.GEMINI_TTS_STYLE?.trim() });
     onProvider?.("Gemini " + model);
     return wav;
   } catch (failure) {
@@ -415,12 +424,10 @@ async function synthesizeVoiceReply(answer, { onRetry, onProvider } = {}) {
   }
 
   if (isTtsContentBlock(error)) throw error;
-  // For a non-content HTTP 400, retry once using a minimal request and the
-  // alternate Gemini model. Preserve the original text and configured voice.
-  // Unknown 400s may be content-related; only explicitly identified request
-  // configuration failures qualify for cross-provider recovery.
+  // A generic 400 can be a policy refusal. Recover only known configuration
+  // errors or missing models, never an unclassified bad request.
   const allowConfigFallback = isTtsConfigurationError(error);
-  if (error?.response?.status === 400 || error?.response?.status === 404) {
+  if (allowConfigFallback || error?.response?.status === 404) {
     try {
       const wav = await synthesizeGeminiSpeech(text, { onRetry, model: backup, minimal: true });
       onProvider?.("Gemini " + backup);
@@ -429,9 +436,6 @@ async function synthesizeVoiceReply(answer, { onRetry, onProvider } = {}) {
     } catch (failure) {
       console.warn("Gemini TTS backup failed:", ttsFailureLabel(failure));
       if (isTtsContentBlock(failure)) throw failure;
-      // Preserve an ambiguous 400 instead of forwarding it to a different
-      // provider even if the second attempt has a transient failure.
-      if (error?.response?.status === 400 && !allowConfigFallback) throw error;
       error = failure;
     }
   }
@@ -456,7 +460,7 @@ async function synthesizeGeminiSpeech(answer, { onRetry, model = DEFAULT_TTS_MOD
         content: [{
           type: "text",
           text: getSpeechText(answer),
-          ...(!minimal ? { annotations: [{ type: "speech_metadata", style: "Natural, clear, conversational" }] } : {}),
+          ...(!minimal ? { annotations: [{ type: "speech_metadata", style: process.env.GEMINI_TTS_STYLE?.trim() || "Natural, clear, conversational" }] } : {}),
         }],
       }],
       response_format: { type: "audio" },
@@ -475,7 +479,8 @@ async function synthesizeGeminiSpeech(answer, { onRetry, model = DEFAULT_TTS_MOD
   );
   // A completed HTTP request can still contain an explicit refusal.
   const data = response.data;
-  if (data?.error || data?.status === "failed" || data?.status === "cancelled") {
+  if (data?.error || data?.status === "failed" || data?.status === "cancelled" ||
+      isTtsContentBlock({ response: { data } })) {
     const error = new Error("GEMINI_TTS_INTERACTION_FAILED");
     error.response = { data };
     throw error;
