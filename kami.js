@@ -445,9 +445,14 @@ async function synthesizeVoiceReply(answer, { onRetry, onProvider } = {}) {
   if (!shouldFallbackToGroq(error) &&
       !(getGroqApiKey() && isTtsConfigurationError(error))) throw error;
   console.info("Gemini TTS unavailable; trying Groq female speech backup.");
-  const wav = await synthesizeGroqSpeech(text);
-  onProvider?.("Groq");
-  return wav;
+  try {
+    const wav = await synthesizeGroqSpeech(text);
+    onProvider?.("Groq");
+    return wav;
+  } catch (failure) {
+    failure.speechProvider = "Groq";
+    throw failure;
+  }
 }
 
 async function synthesizeGeminiSpeech(answer, { onRetry, model = DEFAULT_TTS_MODEL, minimal = false } = {}) {
@@ -541,7 +546,7 @@ function describeGeminiError(error) {
   if (groqKey) safe = safe.split(groqKey).join("[REDACTED]");
   safe = safe.replace(/\bgsk_[A-Za-z0-9_-]{12,}/g, "[REDACTED]");
   safe = safe.replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED]");
-  return `${status ? `HTTP ${status}` : "No HTTP response"}${code}: ${safe.slice(0, 500)}`;
+  return `${error.speechProvider === "Groq" ? "Groq TTS: " : ""}${status ? `HTTP ${status}` : "No HTTP response"}${code}: ${safe.slice(0, 500)}`;
 }
 
 function getSafeErrorReply(error) {

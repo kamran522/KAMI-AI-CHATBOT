@@ -215,10 +215,9 @@ test("Gemini safety block is not bypassed by Groq", async () => {
   });
 });
 
-test("Gemini TTS failure uses Groq female speech; unsupported scripts or long replies remain text fallback", async () => {
+test("Gemini TTS failure uses Groq female speech; unsupported scripts or excessive replies remain text fallback", async () => {
   await withKeys(async () => {
-    const wav = Buffer.alloc(44);
-    wav.write("RIFF", 0); wav.write("WAVE", 8);
+    const wav = testPcmWav(1);
     const f = makeBot(async (url, body) => {
       if (url.includes("generativelanguage")) throw Object.assign(new Error("busy"), { response: { status: 503 } });
       assert.match(url, /api.groq.com\/openai\/v1\/audio\/speech$/);
@@ -229,7 +228,7 @@ test("Gemini TTS failure uses Groq female speech; unsupported scripts or long re
     try {
       assert.deepEqual(await f.bot.synthesizeVoiceReply("Hello"), wav);
       await assert.rejects(f.bot.synthesizeVoiceReply("سلام"), /GROQ_TTS_UNSUPPORTED_LANGUAGE/);
-      await assert.rejects(f.bot.synthesizeVoiceReply("a".repeat(201)), /GROQ_TTS_UNSUPPORTED_LENGTH/);
+      await assert.rejects(f.bot.synthesizeVoiceReply("a".repeat(8001)), /GROQ_TTS_UNSUPPORTED_LENGTH/);
       assert.equal(f.requests.filter(x => x[0].includes("api.groq.com")).length, 1);
     } finally { f.cleanup(); }
   });
@@ -246,6 +245,51 @@ test("Groq voice answer uses a full explanation prompt and a larger token budget
       assert.match(f.requests[0][1].messages[0].content, /complete explanation/);
       await groq.generateGroqReply("Hello");
       assert.equal(f.requests[1][1].max_completion_tokens, 700);
+    } finally { f.cleanup(); }
+  });
+});
+
+function testPcmWav(sample, rate = 24000) {
+  const wav = Buffer.alloc(46);
+  wav.write("RIFF", 0); wav.writeUInt32LE(38, 4);
+  wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(rate, 24); wav.writeUInt32LE(rate * 2, 28);
+  wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+  wav.write("data", 36); wav.writeUInt32LE(2, 40);
+  wav.writeInt16LE(sample, 44);
+  return wav;
+}
+
+test("long Groq backup speech preserves all words and merges ordered PCM into a single WAV", async () => {
+  await withKeys(async () => {
+    let count = 0;
+    const f = makeBot(async (url, body) => {
+      if (url.includes("generativelanguage")) throw Object.assign(new Error("quota"), { response: { status: 429 } });
+      assert.ok(body.input.length <= 200);
+      return { data: testPcmWav(++count) };
+    });
+    try {
+      const answer = Array.from({ length: 85 }, (_, i) => "word" + i).join(" ");
+      const result = await f.bot.synthesizeVoiceReply(answer);
+      const speechCalls = f.requests.filter(x => x[0].includes("api.groq.com"));
+      assert.ok(speechCalls.length > 1);
+      assert.equal(speechCalls.map(x => x[1].input).join(" "), answer);
+      assert.equal(result.readUInt32LE(4), result.length - 8);
+      assert.equal(result.readUInt32LE(40), 2 * count);
+      for (let i = 0; i < count; i++) assert.equal(result.readInt16LE(44 + i * 2), i + 1);
+    } finally { f.cleanup(); }
+  });
+});
+
+test("Groq segment failure or format mismatch does not return partial audio", async () => {
+  await withKeys(async () => {
+    let count = 0;
+    const f = makeBot(async () => ({ data: testPcmWav(1, ++count === 1 ? 24000 : 16000) }));
+    try {
+      const groq = require(path.join(f.tempDir, "groq.js"));
+      await assert.rejects(groq.synthesizeGroqSpeech("word ".repeat(60)), /GROQ_TTS_AUDIO_FORMAT_MISMATCH/);
+      assert.equal(count, 2);
     } finally { f.cleanup(); }
   });
 });

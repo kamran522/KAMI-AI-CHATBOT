@@ -175,8 +175,58 @@ async function transcribeGroqVoiceNote(audioBuffer, mimeType, {
   }
 }
 
-// Groq Orpheus supports English and Saudi Arabic, not general multilingual TTS.
-// Preserve a full text reply if the backup cannot speak it without truncation.
+// Orpheus accepts at most 200 characters per request. Split at word boundaries
+// where possible, then join PCM samples, not entire WAV files.
+const GROQ_TTS_CHARS = 200;
+const GROQ_TTS_MAX_CHUNKS = 40;
+const GROQ_TTS_MAX_WAV = 16 * 1024 * 1024;
+
+function splitSpeech(text) {
+  const chunks = [];
+  let rest = text.trim();
+  while (rest.length) {
+    if (chunks.length >= GROQ_TTS_MAX_CHUNKS) throw new Error("GROQ_TTS_UNSUPPORTED_LENGTH");
+    let cut = Math.min(rest.length, GROQ_TTS_CHARS);
+    if (cut < rest.length) {
+      const prefix = rest.slice(0, cut);
+      const boundary = Math.max(prefix.lastIndexOf(" "), prefix.lastIndexOf("\n"), prefix.lastIndexOf("\t"));
+      if (boundary >= 40) cut = boundary;
+      // Never split a UTF-16 surrogate pair.
+      if (/[\uD800-\uDBFF]$/.test(rest.slice(0, cut))) cut--;
+    }
+    const part = rest.slice(0, cut).trim();
+    if (part) chunks.push(part);
+    rest = rest.slice(cut).trimStart();
+  }
+  if (!chunks.length) throw new Error("VOICE_EMPTY_REPLY");
+  return chunks;
+}
+
+function readPcmWav(wav) {
+  if (wav.length < 44 || wav.toString("ascii", 0, 4) !== "RIFF" ||
+      wav.toString("ascii", 8, 12) !== "WAVE") throw new Error("GROQ_TTS_INVALID_AUDIO");
+  const end = wav.readUInt32LE(4) + 8;
+  if (end > wav.length || end < 44) throw new Error("GROQ_TTS_INVALID_AUDIO");
+  let fmt, samples;
+  for (let pos = 12; pos + 8 <= end;) {
+    const name = wav.toString("ascii", pos, pos + 4);
+    const length = wav.readUInt32LE(pos + 4);
+    const next = pos + 8 + length;
+    if (next > end) throw new Error("GROQ_TTS_INVALID_AUDIO");
+    if (name === "fmt " && !fmt) fmt = wav.subarray(pos + 8, next);
+    if (name === "data" && !samples) samples = wav.subarray(pos + 8, next);
+    pos = next + (length % 2);
+  }
+  if (!fmt || fmt.length < 16 || !samples?.length ||
+      fmt.readUInt16LE(0) !== 1 || fmt.readUInt16LE(14) !== 16) throw new Error("GROQ_TTS_INVALID_AUDIO");
+  const channels = fmt.readUInt16LE(2);
+  const rate = fmt.readUInt32LE(4);
+  const align = fmt.readUInt16LE(12);
+  if (!channels || !rate || align !== channels * 2 ||
+      fmt.readUInt32LE(8) !== rate * align || samples.length % align) throw new Error("GROQ_TTS_INVALID_AUDIO");
+  return { fmt: fmt.subarray(0, 16), samples };
+}
+
 async function synthesizeGroqSpeech(text, { post = axios.post } = {}) {
   const key = getGroqApiKey();
   if (!key) throw groqError(new Error("GROQ_API_KEY_MISSING"));
@@ -184,22 +234,41 @@ async function synthesizeGroqSpeech(text, { post = axios.post } = {}) {
   const arabic = model === "canopylabs/orpheus-arabic-saudi";
   const voice = process.env.GROQ_TTS_VOICE?.trim() || (arabic ? "noura" : "autumn");
   const input = String(text || "").trim();
-  if (!input || Array.from(input).length > 200) throw new Error("GROQ_TTS_UNSUPPORTED_LENGTH");
   if (!arabic && /[^\p{Script=Latin}\p{Number}\p{Punctuation}\p{Symbol}\s]/u.test(input)) {
     throw new Error("GROQ_TTS_UNSUPPORTED_LANGUAGE");
   }
-  const result = await post(GROQ_BASE_URL + "/audio/speech", {
-    model, voice, input, response_format: "wav",
-  }, {
-    headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
-    responseType: "arraybuffer", timeout: 25000, maxContentLength: 8 * 1024 * 1024,
-  });
-  const audio = Buffer.from(result.data);
-  if (audio.length > 8 * 1024 * 1024 || audio.length < 44 ||
-      audio.toString("ascii", 0, 4) !== "RIFF" || audio.toString("ascii", 8, 12) !== "WAVE") {
-    throw new Error("GROQ_TTS_INVALID_AUDIO");
+  if (arabic && /[^\p{Script=Arabic}\p{Number}\p{Punctuation}\p{Symbol}\s]/u.test(input)) {
+    throw new Error("GROQ_TTS_UNSUPPORTED_LANGUAGE");
   }
-  return audio;
+  const chunks = splitSpeech(input);
+  const deadline = Date.now() + 120000;
+  const samples = [];
+  let format, total = 0;
+  for (const chunk of chunks) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error("GROQ_TTS_TIMEOUT");
+    const result = await post(GROQ_BASE_URL + "/audio/speech", {
+      model, voice, input: chunk, response_format: "wav",
+    }, {
+      headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
+      responseType: "arraybuffer", timeout: Math.min(25000, remaining), maxContentLength: 8 * 1024 * 1024,
+    });
+    const audio = Buffer.from(result.data);
+    if (audio.length > 8 * 1024 * 1024) throw new Error("VOICE_OUTPUT_TOO_LARGE");
+    const part = readPcmWav(audio);
+    if (chunks.length === 1) return audio;
+    if (format && !format.equals(part.fmt)) throw new Error("GROQ_TTS_AUDIO_FORMAT_MISMATCH");
+    format = part.fmt;
+    total += part.samples.length;
+    if (total + 44 > GROQ_TTS_MAX_WAV) throw new Error("VOICE_OUTPUT_TOO_LARGE");
+    samples.push(part.samples);
+  }
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0); header.writeUInt32LE(total + 36, 4);
+  header.write("WAVEfmt ", 8); header.writeUInt32LE(16, 16);
+  format.copy(header, 20);
+  header.write("data", 36); header.writeUInt32LE(total, 40);
+  return Buffer.concat([header, ...samples], total + 44);
 }
 
 function describeGroqError(error) {

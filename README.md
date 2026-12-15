@@ -103,7 +103,7 @@ Check the models exposed to your account in [Groq's model API documentation](htt
 
 **WhatsApp text:** When Groq is configured, the bot tries Gemini once and switches to Groq upon failure, without spending time on extra Gemini retries. Without Groq, the previous Gemini retry behavior is unchanged.
 
-**WhatsApp voice notes:** Gemini understands and answers voice notes first. If it fails, Groq Whisper transcribes the note and Groq chat generates the answer. Gemini Kore is used for speech synthesis first. If it fails, Groq Orpheus tries the female Autumn voice for short Latin-script replies. Orpheus English is not a general multilingual model and accepts at most 200 characters; unsupported or failed audio is delivered as complete text.
+**WhatsApp voice notes:** Gemini understands and answers voice notes first. If it fails, Groq Whisper transcribes the note and Groq chat generates the answer. Gemini Kore is used for speech synthesis first. If it fails, Groq Orpheus tries the female Autumn voice for Latin-script replies. Orpheus English is not a general multilingual model. Longer replies are synthesized in segments of up to 200 characters per request, joined into a single WAV and sent as one WhatsApp voice note. Unsupported or failed audio is delivered as complete text.
 
 Text, voice notes and images go to Gemini first and may be shared with Groq when Gemini fails. Safety blocks and invalid input do not trigger failover. The bot does not save original audio files, but chat transcripts continue to be stored in `chat_history.json`. Different providers may charge separately and have different privacy policies.
 
@@ -301,7 +301,7 @@ For missing replies, enable privacy-conscious receive diagnostics with `WA_RECEI
 ### Groq media backup settings
 
 - `GROQ_VISION_MODEL` defaults to `qwen/qwen3.8-27b`.
-- `GROQ_TTS_MODEL` defaults to `canopylabs/orpheus-v1-english`, `GROQ_TTS_VOICE` defaults to `autumn` (female). If explicitly selecting the Saudi Arabic model, the default voice is `noura`. Groq speech is limited to 200 characters and supported languages; the Latin-script check is not a language detector and Roman Urdu/Balochi pronunciation is not guaranteed. Unsupported or failed speech returns the complete answer as text, without truncation. Gemini Kore remains the primary voice.
+- `GROQ_TTS_MODEL` defaults to `canopylabs/orpheus-v1-english`, `GROQ_TTS_VOICE` defaults to `autumn` (female). If explicitly selecting the Saudi Arabic model, the default voice is `noura`. Groq speech is limited to 200 characters per request and supported languages; long replies use up to 40 sequential segments within a 120-second synthesis budget, joined into one PCM WAV (16 MB maximum). All segments must succeed or the complete answer is sent as text;  the Latin-script check is not a language detector and Roman Urdu/Balochi pronunciation is not guaranteed. Unsupported or failed speech returns the complete answer as text, without truncation. Gemini Kore remains the primary voice.
 - Gemini is attempted first for every request; the existing timeout overrides bound the primary attempt when Groq is configured. Both services require valid keys and model access.
 
 ### Voice synthesis recovery
