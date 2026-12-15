@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const { PassThrough, Writable } = require("node:stream");
 const { spawnSync } = require("node:child_process");
-const { synthesizeLocalSpeech, selectVoice, normalizeWav } = require("../local-tts");
+const { synthesizeLocalSpeech, synthesizePiperSpeech, selectPiperModel, selectVoice, normalizeWav } = require("../local-tts");
 const { wavToWhatsAppVoiceNote } = require("../voice");
 
 function wavFixture() {
@@ -59,4 +59,38 @@ test("installed eSpeak NG produces a real WhatsApp OGG note", {
   const wav = await synthesizeLocalSpeech("This is a complete local speech test.");
   const ogg = await wavToWhatsAppVoiceNote(wav);
   assert.equal(ogg.toString("ascii", 0, 4), "OggS");
+});
+
+test("Piper selects installed Urdu and English neural models", () => {
+  assert.match(selectPiperModel("السلام علیکم", {}), /ur_PK-aegis_female-medium\.onnx$/);
+  assert.match(selectPiperModel("Hello", {}), /en_US-lessac-medium\.onnx$/);
+  assert.match(selectPiperModel("Roman Urdu", { PIPER_TTS_LANGUAGE: "ur" }), /ur_PK-aegis_female-medium\.onnx$/);
+  assert.throws(() => selectPiperModel("Hello", { PIPER_TTS_LANGUAGE: "bad" }), /PIPER_TTS_INVALID_LANGUAGE/);
+});
+
+test("Piper passes the full explanation through stdin and returns one WAV", async () => {
+  const answer = "Complete detailed answer. ".repeat(100).trim();
+  let received = "";
+  const wav = await synthesizePiperSpeech(answer, {
+    exists: () => true,
+    spawnImpl(command, args, opts) {
+      assert.equal(opts.shell, false);
+      assert.match(args[0], /piper-voice\.py$/);
+      assert.ok(!args.includes(answer));
+      const child = new EventEmitter();
+      child.stdout = new PassThrough(); child.stderr = new PassThrough();
+      child.kill = () => {};
+      child.stdin = new Writable({
+        write(chunk, enc, cb) { received += chunk.toString(); cb(); },
+        final(cb) {
+          cb();
+          queueMicrotask(() => { child.stdout.end(wavFixture()); child.emit("close", 0); });
+        },
+      });
+      return child;
+    },
+  });
+  assert.equal(received, answer);
+  assert.equal(wav.readUInt32LE(40), 4);
+  await assert.rejects(synthesizePiperSpeech(answer, { exists: () => false }), /PIPER_TTS_MODEL_MISSING/);
 });

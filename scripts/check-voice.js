@@ -22,7 +22,9 @@ async function main() {
   } catch (error) {
     console.error(`VOICE CHECK FAILED at ${stage}: ${describeGeminiError(error)}`);
     const status = error?.response?.status;
-    if (error.message === "LOCAL_TTS_NOT_INSTALLED")
+    if (error.message?.startsWith("PIPER_TTS_"))
+      console.error("Check Piper installation and models: bash scripts/setup-piper.sh");
+    else if (error.message === "LOCAL_TTS_NOT_INSTALLED")
       console.error("Install eSpeak NG: sudo apt-get install -y espeak-ng");
     else if (error.message?.startsWith("LOCAL_TTS_"))
       console.error("Check the installed local voice, LOCAL_TTS_VOICE and LOCAL_TTS_BIN.");

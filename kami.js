@@ -258,7 +258,7 @@ async function generateGeminiVoiceAnswer(chatId, audioBuffer, mimeType, { onRetr
     {
       systemInstruction: {
         parts: [{ text: loadPrompt() + "\n" + VOICE_ANSWER_INSTRUCTION +
-          (process.env.VOICE_TTS_PROVIDER?.trim().toLowerCase() === "local"
+          (["local", "piper"].includes(process.env.VOICE_TTS_PROVIDER?.trim().toLowerCase())
             ? "\nFor local speech, write Urdu answers in standard Urdu script, not Roman Urdu. Preserve the full explanation and respect an explicitly requested language or script." : "") }],
       },
       contents,
@@ -415,6 +415,12 @@ function ttsFailureLabel(error) {
 async function synthesizeVoiceReply(answer, { onRetry, onProvider } = {}) {
   const text = getSpeechText(answer);
   const mode = process.env.VOICE_TTS_PROVIDER?.trim().toLowerCase() || "cloud";
+  if (mode === "piper") {
+    const { synthesizePiperSpeech } = require("./local-tts");
+    const wav = await synthesizePiperSpeech(text);
+    onProvider?.("Local Piper Neural TTS");
+    return wav;
+  }
   if (mode === "local") {
     // Explicit local mode never calls a cloud speech endpoint.
     const { synthesizeLocalSpeech } = require("./local-tts");

@@ -341,3 +341,22 @@ Local mode sends no speech synthesis requests to Gemini or Groq. Gemini or Groq 
 Urdu voice answers are requested in Urdu script in local mode; normal text replies retain their existing language settings. Automatic script selection cannot distinguish every language. The f3 variant sounds feminine but robotic, not like Gemini Kore. Balochi pronunciation is not guaranteed. Local TTS uses no GPU, API key or speech quota.
 
 To restore cloud speech, run `VOICE_TTS_PROVIDER=cloud pm2 restart kami-ai-chat-bot --update-env` and `pm2 save`.
+
+
+### Natural offline voice: Piper neural TTS (recommended for a laptop)
+
+Use Piper instead of eSpeak for a trained neural voice. The setup installs Piper 1.9.1 in an isolated Python environment and downloads Aegis Female Urdu and Lessac English voice models. Downloads are needed only at setup. Model credits: [Aegis by Muhammad Mahwiz Khalil (Proxima AI)](https://huggingface.co/mahwizzzz/piper-voice-ur-aegis-female) (MIT); [Lessac model card](https://huggingface.co/rhasspy/piper-voices/tree/main/en/en_US/lessac/medium). Retain the downloaded license/model notices and review terms for your use.
+
+```bash
+sudo apt update
+sudo apt install -y python3-venv curl ffmpeg
+bash scripts/setup-piper.sh
+VOICE_TTS_PROVIDER=piper npm run check:voice -- "السلام علیکم۔ آج ہم مصنوعی ذہانت کے بارے میں بات کریں گے۔"
+VOICE_TTS_PROVIDER=piper npm run check:voice -- "This is a natural neural speech test."
+VOICE_TTS_PROVIDER=piper PIPER_TTS_LANGUAGE=auto pm2 restart kami-ai-chat-bot --update-env
+pm2 save
+```
+
+Piper operates locally on CPU. It receives the entire answer over stdin, synthesizes sentences with natural pauses, and returns a single WAV. No cloud speech calls or speech quotas. Gemini/Groq still generate the answer. The existing text fallback and 16 MB WAV/8 MB OGG bounds apply. Quality depends on the model, language and pronunciation; exact Gemini Kore quality is not guaranteed. Automatic mode chooses Urdu for Arabic-script text and English otherwise. Other languages are not reliably supported by these two voices; for those use an appropriate voice or cloud speech. Roman Urdu should be generated in Urdu script for best pronunciation.
+
+Options: `PIPER_TTS_LANGUAGE=auto|ur|en`, `PIPER_LENGTH_SCALE=1.0` (larger is slower, range 0.7–1.5), `PIPER_TTS_TIMEOUT_MS=120000` (up to 300000), `PIPER_PYTHON`, `PIPER_MODEL_DIR`, `PIPER_URDU_MODEL`, `PIPER_ENGLISH_MODEL`. Existing `VOICE_TTS_PROVIDER=local` still selects eSpeak and `cloud` selects Gemini/Groq. Piper does not silently downgrade to eSpeak.
