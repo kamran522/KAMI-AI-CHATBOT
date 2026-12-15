@@ -9,11 +9,3 @@ chat_history.json
 *.log
 api_route_models.json
 api_route_models.json.tmp-*
-
-# Locally installed neural TTS engine and model weights.
-.piper-venv/
-piper-models/
-
-.indic-venv/
-.indic-bootstrap/
-.indic-models/

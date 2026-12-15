@@ -257,9 +257,7 @@ async function generateGeminiVoiceAnswer(chatId, audioBuffer, mimeType, { onRetr
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
     {
       systemInstruction: {
-        parts: [{ text: loadPrompt() + "\n" + VOICE_ANSWER_INSTRUCTION +
-          (["local", "piper", "indic"].includes(process.env.VOICE_TTS_PROVIDER?.trim().toLowerCase())
-            ? "\nFor local speech, write Urdu in Urdu script and Hindi in Devanagari. In voice mode, answer in the language spoken by the user unless they explicitly request another language. Prefer natural everyday Pakistani Urdu or conversational Hindi as appropriate, with short spoken sentences and punctuation for breathing. Preserve all explanatory details; do not summarize or omit content for speech. Avoid romanizing Urdu or Hindi unless explicitly requested." : "") }],
+        parts: [{ text: loadPrompt() + "\n" + VOICE_ANSWER_INSTRUCTION }],
       },
       contents,
       generationConfig: {
@@ -414,27 +412,6 @@ function ttsFailureLabel(error) {
 
 async function synthesizeVoiceReply(answer, { onRetry, onProvider } = {}) {
   const text = getSpeechText(answer);
-  const mode = process.env.VOICE_TTS_PROVIDER?.trim().toLowerCase() || "cloud";
-  if (mode === "indic") {
-    const { synthesizeIndicSpeech } = require("./local-tts");
-    const wav = await synthesizeIndicSpeech(text);
-    onProvider?.("Local Indic Parler Neural TTS");
-    return wav;
-  }
-  if (mode === "piper") {
-    const { synthesizePiperSpeech } = require("./local-tts");
-    const wav = await synthesizePiperSpeech(text);
-    onProvider?.("Local Piper Neural TTS");
-    return wav;
-  }
-  if (mode === "local") {
-    // Explicit local mode never calls a cloud speech endpoint.
-    const { synthesizeLocalSpeech } = require("./local-tts");
-    const wav = await synthesizeLocalSpeech(text);
-    onProvider?.("Local eSpeak NG");
-    return wav;
-  }
-  if (mode !== "cloud") throw new Error("VOICE_TTS_INVALID_PROVIDER");
   const model = process.env.GEMINI_TTS_MODEL?.trim() || DEFAULT_TTS_MODEL;
   const backup = process.env.GEMINI_TTS_BACKUP_MODEL?.trim() ||
     (model === BACKUP_TTS_MODEL ? DEFAULT_TTS_MODEL : BACKUP_TTS_MODEL);
