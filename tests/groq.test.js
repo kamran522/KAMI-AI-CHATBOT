@@ -293,3 +293,26 @@ test("Groq segment failure or format mismatch does not return partial audio", as
     } finally { f.cleanup(); }
   });
 });
+
+test("binary Groq speech errors expose the provider code and redact credentials", async () => {
+  await withKeys(async () => {
+    const f = makeBot(async url => {
+      if (url.includes("generativelanguage")) throw Object.assign(new Error("quota"), { response: { status: 429 } });
+      throw Object.assign(new Error("Request failed with status code 400"), {
+        response: { status: 400, data: Buffer.from(JSON.stringify({ error: {
+          code: "model_terms_required", message: "Accept model terms. Key " + process.env.GROQ_API_KEY,
+        } })) },
+      });
+    });
+    try {
+      await assert.rejects(f.bot.synthesizeVoiceReply("Hello"), error => {
+        const log = f.bot.describeGeminiError(error);
+        assert.match(log, /Groq TTS: HTTP 400/);
+        assert.match(log, /model_terms_required/);
+        assert.match(log, /Accept model terms/);
+        assert.ok(!log.includes(process.env.GROQ_API_KEY));
+        return true;
+      });
+    } finally { f.cleanup(); }
+  });
+});

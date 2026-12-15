@@ -274,9 +274,21 @@ async function synthesizeGroqSpeech(text, { post = axios.post } = {}) {
 function describeGroqError(error) {
   const status = error?.response?.status;
   const key = getGroqApiKey();
-  const raw = String(error?.response?.data?.error?.message || error?.message || "Unknown error");
+  let data = error?.response?.data;
+  if (Buffer.isBuffer(data) || data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+    const bytes = Buffer.isBuffer(data) ? data : data instanceof ArrayBuffer ? Buffer.from(data) :
+      Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+    data = bytes.length <= 65536 ? bytes.toString("utf8") : null;
+  }
+  if (typeof data === "string") {
+    try { data = JSON.parse(data); } catch { data = null; }
+  }
+  const detail = data?.error || data;
+  const providerCode = typeof detail?.code === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(detail.code) ? detail.code : "";
+  const raw = (providerCode ? "[" + providerCode + "] " : "") +
+    String(typeof detail?.message === "string" ? detail.message : error?.message || "Unknown error");
   let clean = key ? raw.split(key).join("[REDACTED]") : raw;
-  clean = clean.replace(/\bgsk_[A-Za-z0-9_-]{12,}/g, "[REDACTED]");
+  clean = clean.replace(/\bgsk_[A-Za-z0-9_-]{12,}/g, "[REDACTED]").replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED]").replace(/[\r\n\t]+/g, " ");
   return (status ? "HTTP " + status + ": " : "") + clean.slice(0, 240);
 }
 

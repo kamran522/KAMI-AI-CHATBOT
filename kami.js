@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const axios = require("axios");
 const https = require("node:https");
-const { getGroqApiKey, generateGroqReply, transcribeGroqVoiceNote, synthesizeGroqSpeech, shouldFallbackToGroq } = require("./groq");
+const { getGroqApiKey, generateGroqReply, transcribeGroqVoiceNote, synthesizeGroqSpeech, shouldFallbackToGroq, describeGroqError } = require("./groq");
 
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const MAX_HISTORY_MESSAGES = 20;
@@ -535,6 +535,7 @@ async function postGeminiWithRetry(url, body, options, onRetry, maxRetries = 2) 
 
 // For server logs only. Never include the API key or request headers.
 function describeGeminiError(error) {
+  if (error.speechProvider === "Groq") return "Groq TTS: " + describeGroqError(error);
   const status = error.response?.status;
   const code = error.code && /^[A-Z_]+$/.test(error.code) ? ` (${error.code})` : "";
   const upstream = error.response?.data?.error?.message;

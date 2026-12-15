@@ -151,7 +151,7 @@ async function startKamiBot() {
             const answer = await generateVoiceAnswer(jid, audio, mimeType, { onRetry });
             const aiMs = Date.now() - startedGemini;
 
-            let stage = "Gemini TTS";
+            let stage = "speech synthesis";
             let stageStarted = Date.now();
             try {
               const startedSpeech = stageStarted;
