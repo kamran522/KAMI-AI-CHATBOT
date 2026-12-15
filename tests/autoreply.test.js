@@ -59,3 +59,26 @@ test("all new text messages in a batch use Groq; ignore own/old/duplicate events
   assert.deepEqual(sent.filter(x => x.jid === privateChat).map(x => x.payload.text), ["Groq: /hello"]);
   assert.ok(sent.every(x => x.options.quoted));
 });
+
+test("recover recent append messages for unsaved phone and LID chats without replying to history", async () => {
+  const { bot, ev, sent, requests } = makeFixture();
+  await bot.startKamiBot();
+  const now = Math.floor(Date.now() / 1000);
+  const phone = "555@s.whatsapp.net", lid = "987654@lid";
+  const fresh = { ...msg(phone, "new-1", "First contact"), messageTimestamp: now };
+  const freshLid = { ...msg(lid, "new-2", "New LID contact"), messageTimestamp: { toString: () => String(now) } };
+  const old = { ...msg(phone, "old", "Old history"), messageTimestamp: now - 3600 };
+  const future = { ...msg(phone, "future", "Future message"), messageTimestamp: now + 3600 };
+  const own = { ...msg(phone, "own", "Own message", true), messageTimestamp: now };
+  const status = { ...msg("status@broadcast", "status", "Status"), messageTimestamp: now };
+  const noContent = { key: { remoteJid: lid, id: "stub", fromMe: false }, messageTimestamp: now };
+  ev.emit("messages.upsert", { type: "append", messages: [
+    old, future, own, status, noContent, msg(phone, "unknown", "Missing timestamp"), fresh, freshLid,
+  ] });
+  ev.emit("messages.upsert", { type: "notify", messages: [fresh, freshLid, msg("123456@lid", "notify-lid", "Live LID")] });
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requests, [[phone, "First contact"], [lid, "New LID contact"], ["123456@lid", "Live LID"]]);
+  assert.equal(sent.length, 3);
+  assert.deepEqual(sent.map(x => x.jid), [phone, lid, "123456@lid"]);
+});

@@ -22,7 +22,12 @@ const {
 const { extractIncomingImage } = require("./image");
 const { extractIncomingVoiceNote, validateVoiceNote, wavToWhatsAppVoiceNote } = require("./voice");
 
+// Only recover recent append events from this socket lifetime, never bulk history.
+const APPEND_MAX_AGE_SECONDS = 300;
+const APPEND_CLOCK_SKEW_SECONDS = 30;
+
 async function startKamiBot() {
+  const startedAt = Math.floor(Date.now() / 1000);
   const { state, saveCreds } = await useMultiFileAuthState(`./${SESSION_NAME}`);
   let version;
   try {
@@ -34,7 +39,7 @@ async function startKamiBot() {
   const retryMessages = new Map();
   const cacheKey = (key) => key?.remoteJid && key?.id ? `${key.remoteJid}:${key.id}` : null;
   const client = makeWASocket({
-    logger: pino({ level: "silent" }),
+    logger: pino({ level: process.env.WA_LOG_LEVEL || "silent" }),
     browser: [BOT_NAME, "Chrome", "120.0.0"],
     ...(version ? { version } : {}),
     auth: state,
@@ -62,17 +67,46 @@ async function startKamiBot() {
 
   client.ev.on("messages.upsert", (chatUpdate) => {
     if (closed) return;
-    // "append" is old chat history being synchronized, not a new message.
-    if (chatUpdate.type && chatUpdate.type !== "notify") return;
+    const type = chatUpdate.type;
+    if (type && type !== "notify" && type !== "append") return;
+    const now = Math.floor(Date.now() / 1000);
+    const diagnostics = process.env.WA_RECEIVE_DEBUG === "true";
     for (const message of chatUpdate.messages || []) {
       const jid = message.key?.remoteJid;
-      if (!jid || !message.message || message.key?.fromMe) continue;
+      if (!jid || message.key?.fromMe) continue;
       if (jid === "status@broadcast" || jid.endsWith("@broadcast") || jid.endsWith("@newsletter")) continue;
+
+      // Baileys can deliver a live message as append during sync/recovery.
+      // WhatsApp timestamps are Unix seconds (number or protobuf Long).
+      if (type === "append") {
+        const timestamp = Number(message.messageTimestamp);
+        if (!Number.isSafeInteger(timestamp) ||
+            timestamp < Math.max(startedAt, now - APPEND_MAX_AGE_SECONDS) ||
+            timestamp > now + APPEND_CLOCK_SKEW_SECONDS) continue;
+      }
+
+      const jidType = jid.split("@").pop();
+      if (!message.message) {
+        if (type !== "append" || diagnostics) {
+          console.warn("WhatsApp message has no decoded payload:", {
+            type, jidType, stubType: message.messageStubType,
+          });
+        }
+        continue;
+      }
+      if (diagnostics) {
+        console.info("WhatsApp incoming message:", {
+          type, jidType, contentTypes: Object.keys(message.message),
+        });
+      }
 
       const text = extractIncomingText(message.message);
       const voiceNote = extractIncomingVoiceNote(message.message);
       const image = extractIncomingImage(message.message);
-      if (!text && !voiceNote && !image) continue;
+      if (!text && !voiceNote && !image) {
+        if (diagnostics) console.info("WhatsApp message has no supported content:", { type, jidType });
+        continue;
+      }
 
       const messageId = message.key?.id;
       if (messageId) {
@@ -82,6 +116,7 @@ async function startKamiBot() {
         if (recentMessages.size > 1000) recentMessages.delete(recentMessages.values().next().value);
       }
 
+      if (type === "append") console.info("Recovering recent WhatsApp append message:", { jidType });
       const previous = pendingChats.get(jid) || Promise.resolve();
       const task = previous.catch(() => {}).then(async () => {
         try {
