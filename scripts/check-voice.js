@@ -22,7 +22,11 @@ async function main() {
   } catch (error) {
     console.error(`VOICE CHECK FAILED at ${stage}: ${describeGeminiError(error)}`);
     const status = error?.response?.status;
-    if (error.message?.startsWith("PIPER_TTS_"))
+    if (error.message?.startsWith("INDIC_TTS_"))
+      console.error("Check the Indic neural engine installation: bash scripts/setup-indic.sh");
+    else if (error.message === "PIPER_TTS_UNSUPPORTED_LANGUAGE")
+      console.error("Hindi requires the Indic neural engine: VOICE_TTS_PROVIDER=indic");
+    else if (error.message?.startsWith("PIPER_TTS_"))
       console.error("Check Piper installation and models: bash scripts/setup-piper.sh");
     else if (error.message === "LOCAL_TTS_NOT_INSTALLED")
       console.error("Install eSpeak NG: sudo apt-get install -y espeak-ng");

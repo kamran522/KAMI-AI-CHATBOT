@@ -47,6 +47,7 @@ async function synthesizeLocalSpeech(answer, { spawnImpl = spawn } = {}) {
 function selectPiperModel(text, env = process.env) {
   const language = env.PIPER_TTS_LANGUAGE?.trim().toLowerCase() || "auto";
   if (!["auto", "ur", "en"].includes(language)) throw new Error("PIPER_TTS_INVALID_LANGUAGE");
+  if (/\p{Script=Devanagari}/u.test(text)) throw new Error("PIPER_TTS_UNSUPPORTED_LANGUAGE");
   const urdu = language === "ur" || (language === "auto" && /\p{Script=Arabic}/u.test(text));
   const directory = path.resolve(env.PIPER_MODEL_DIR || path.join(__dirname, "piper-models"));
   return path.resolve(urdu ? (env.PIPER_URDU_MODEL || path.join(directory, "ur_PK-aegis_female-medium.onnx"))
@@ -64,6 +65,28 @@ async function synthesizePiperSpeech(answer, { spawnImpl = spawn, exists = fs.ex
   const speed = Math.min(1.5, Math.max(0.7, Number(process.env.PIPER_LENGTH_SCALE) || 1.0));
   return runSpeech(python, [path.join(__dirname, "scripts", "piper-voice.py"), model, String(speed)],
     text, timeoutMs, spawnImpl, "PIPER_TTS");
+}
+
+function selectIndicLanguage(text) {
+  return /\p{Script=Arabic}/u.test(text) ? "ur" :
+    /\p{Script=Devanagari}/u.test(text) ? "hi" : "en";
+}
+
+// A single heavy model process at a time avoids exhausting laptop RAM.
+let indicTail = Promise.resolve();
+async function synthesizeIndicSpeech(answer, { spawnImpl = spawn, exists = fs.existsSync } = {}) {
+  const text = String(answer || "").trim();
+  if (!text) throw new Error("VOICE_EMPTY_REPLY");
+  if (Buffer.byteLength(text, "utf8") > 64000) throw new Error("VOICE_OUTPUT_TOO_LARGE");
+  const python = process.env.INDIC_TTS_PYTHON?.trim() || path.join(__dirname, ".indic-venv", "bin", "python");
+  if (!exists(python)) throw new Error("INDIC_TTS_NOT_INSTALLED");
+  const language = selectIndicLanguage(text);
+  const timeoutMs = Math.min(1800000, Math.max(10000, Number(process.env.INDIC_TTS_TIMEOUT_MS) || 900000));
+  const job = indicTail.then(() => runSpeech(python, [
+    path.join(__dirname, "scripts", "indic-voice.py"), language
+  ], text, timeoutMs, spawnImpl, "INDIC_TTS"));
+  indicTail = job.catch(() => {});
+  return job;
 }
 
 function runSpeech(command, args, text, timeoutMs, spawnImpl, prefix = "LOCAL_TTS") {
@@ -112,4 +135,4 @@ function runSpeech(command, args, text, timeoutMs, spawnImpl, prefix = "LOCAL_TT
   });
 }
 
-module.exports = { synthesizeLocalSpeech, synthesizePiperSpeech, selectPiperModel, selectVoice, normalizeWav };
+module.exports = { synthesizeLocalSpeech, synthesizePiperSpeech, synthesizeIndicSpeech, selectIndicLanguage, selectPiperModel, selectVoice, normalizeWav };

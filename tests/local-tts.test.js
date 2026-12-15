@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const { PassThrough, Writable } = require("node:stream");
 const { spawnSync } = require("node:child_process");
-const { synthesizeLocalSpeech, synthesizePiperSpeech, selectPiperModel, selectVoice, normalizeWav } = require("../local-tts");
+const { synthesizeLocalSpeech, synthesizePiperSpeech, synthesizeIndicSpeech, selectIndicLanguage, selectPiperModel, selectVoice, normalizeWav } = require("../local-tts");
 const { wavToWhatsAppVoiceNote } = require("../voice");
 
 function wavFixture() {
@@ -93,4 +93,40 @@ test("Piper passes the full explanation through stdin and returns one WAV", asyn
   assert.equal(received, answer);
   assert.equal(wav.readUInt32LE(40), 4);
   await assert.rejects(synthesizePiperSpeech(answer, { exists: () => false }), /PIPER_TTS_MODEL_MISSING/);
+});
+
+
+test("Hindi is not silently routed through the English Piper voice", () => {
+  assert.throws(() => selectPiperModel("आप कैसे हैं?", {}), /PIPER_TTS_UNSUPPORTED_LANGUAGE/);
+  assert.equal(selectIndicLanguage("آپ کیسے ہیں؟"), "ur");
+  assert.equal(selectIndicLanguage("आप कैसे हैं?"), "hi");
+  assert.equal(selectIndicLanguage("How are you?"), "en");
+});
+
+test("Indic sends the full text to local neural synthesis as one WAV", async () => {
+  const answer = "یہ ایک مکمل تفصیلی جواب ہے۔ ".repeat(50).trim();
+  let received = "";
+  const wav = await synthesizeIndicSpeech(answer, {
+    exists: () => true,
+    spawnImpl(command, args, opts) {
+      assert.equal(opts.shell, false);
+      assert.match(args[0], /indic-voice\.py$/);
+      assert.equal(args[1], "ur");
+      assert.ok(!args.includes(answer));
+      const child = new EventEmitter();
+      child.stdout = new PassThrough(); child.stderr = new PassThrough();
+      child.kill = () => {};
+      child.stdin = new Writable({
+        write(chunk, enc, cb) { received += chunk.toString(); cb(); },
+        final(cb) {
+          cb();
+          queueMicrotask(() => { child.stdout.end(wavFixture()); child.emit("close", 0); });
+        },
+      });
+      return child;
+    },
+  });
+  assert.equal(received, answer);
+  assert.equal(wav.readUInt32LE(40), 4);
+  await assert.rejects(synthesizeIndicSpeech(answer, { exists: () => false }), /INDIC_TTS_NOT_INSTALLED/);
 });

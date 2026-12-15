@@ -360,3 +360,22 @@ pm2 save
 Piper operates locally on CPU. It receives the entire answer over stdin, synthesizes sentences with natural pauses, and returns a single WAV. No cloud speech calls or speech quotas. Gemini/Groq still generate the answer. The existing text fallback and 16 MB WAV/8 MB OGG bounds apply. Quality depends on the model, language and pronunciation; exact Gemini Kore quality is not guaranteed. Automatic mode chooses Urdu for Arabic-script text and English otherwise. Other languages are not reliably supported by these two voices; for those use an appropriate voice or cloud speech. Roman Urdu should be generated in Urdu script for best pronunciation.
 
 Options: `PIPER_TTS_LANGUAGE=auto|ur|en`, `PIPER_LENGTH_SCALE=1.0` (larger is slower, range 0.7–1.5), `PIPER_TTS_TIMEOUT_MS=120000` (up to 300000), `PIPER_PYTHON`, `PIPER_MODEL_DIR`, `PIPER_URDU_MODEL`, `PIPER_ENGLISH_MODEL`. Existing `VOICE_TTS_PROVIDER=local` still selects eSpeak and `cloud` selects Gemini/Groq. Piper does not silently downgrade to eSpeak.
+
+
+### Expressive Urdu and Hindi: Indic Parler neural voice
+
+Use this quality-oriented offline mode for conversational Urdu and Hindi. It uses [AI4Bharat Indic Parler-TTS](https://huggingface.co/ai4bharat/indic-parler-tts) (Apache-2.0) and a CPU-only PyTorch environment. Setup requires internet and several GB of free disk. Use a laptop with 16 GB RAM rather than an EC2 micro instance. The older Piper model is faster; this approximately 0.9B parameter model can take minutes for longer answers on a low-power CPU. Real-time performance and exact Gemini-like quality are not guaranteed.
+
+```bash
+sudo apt update
+sudo apt install -y python3-venv git ffmpeg
+bash scripts/setup-indic.sh
+VOICE_TTS_PROVIDER=indic npm run check:voice -- "السلام علیکم، آج ہم ایک دلچسپ موضوع پر بات کریں گے۔"
+VOICE_TTS_PROVIDER=indic npm run check:voice -- "नमस्ते, आज हम एक दिलचस्प विषय पर बात करेंगे।"
+VOICE_TTS_PROVIDER=indic pm2 restart kami-ai-chat-bot --update-env
+pm2 save
+```
+
+The model receives native Urdu or Hindi script and a conversational female voice description. Hindi uses the model's recommended Divya speaker; Urdu uses a generic female voice description because the model card does not specify a recommended named Urdu speaker. Script detection is heuristic, not proof of language. Pakistani Urdu accent is requested through answer wording, but exact accent cannot be guaranteed by a text description. Long replies are synthesized in short segments, then combined in memory into a single WhatsApp voice note. The speech engine runs offline after installation. The normal Gemini/Groq answer-generation APIs are still required.
+
+Options: `INDIC_TTS_DESCRIPTION` overrides the speaking-style description; `INDIC_TTS_THREADS=2` controls CPU threads (1–4); `INDIC_TTS_TIMEOUT_MS=900000` bounds each synthesis (up to 1800000). Only one Indic synthesis runs at a time to reduce memory pressure. The full generated text is used if synthesis fails. Piper now rejects Devanagari rather than attempting it with an English model. To restore faster speech for Urdu/English, set `VOICE_TTS_PROVIDER=piper`. No robotic fallback is automatic.
