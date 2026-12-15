@@ -316,3 +316,57 @@ test("binary Groq speech errors expose the provider code and redact credentials"
     } finally { f.cleanup(); }
   });
 });
+
+test("Groq streaming WAV sizes are repaired before sending or merging", async () => {
+  await withKeys(async () => {
+    const f = makeBot(async () => {
+      const wav = testPcmWav(42);
+      wav.writeUInt32LE(0xffffffff, 4);
+      wav.writeUInt32LE(0xffffffff, 40);
+      return { data: wav };
+    });
+    try {
+      const groq = require(path.join(f.tempDir, "groq.js"));
+      const wav = await groq.synthesizeGroqSpeech("Hello");
+      assert.deepEqual(wav, testPcmWav(42));
+      const long = await groq.synthesizeGroqSpeech("word ".repeat(60));
+      assert.equal(long.readUInt32LE(40), 4);
+      assert.equal(long.readInt16LE(44), 42);
+      assert.equal(long.readInt16LE(46), 42);
+    } finally { f.cleanup(); }
+  });
+});
+
+test("Groq non-WAV response is rejected without interpreting it as raw samples", async () => {
+  await withKeys(async () => {
+    const f = makeBot(async () => ({ data: Buffer.from("not a WAV") }));
+    try {
+      const groq = require(path.join(f.tempDir, "groq.js"));
+      await assert.rejects(groq.synthesizeGroqSpeech("Hello"), /GROQ_TTS_INVALID_AUDIO.*bytes=9/);
+    } finally { f.cleanup(); }
+  });
+});
+
+test("Groq float WAV is decoded to PCM using installed FFmpeg", {
+  skip: require("node:child_process").spawnSync("ffmpeg", ["-version"]).status !== 0,
+}, async () => {
+  await withKeys(async () => {
+    const f = makeBot(async () => {
+      const wav = Buffer.alloc(44 + 480 * 4);
+      testPcmWav(0).copy(wav, 0, 0, 44);
+      wav.writeUInt32LE(wav.length - 8, 4);
+      wav.writeUInt16LE(3, 20); wav.writeUInt32LE(96000, 28);
+      wav.writeUInt16LE(4, 32); wav.writeUInt16LE(32, 34);
+      wav.writeUInt32LE(wav.length - 44, 40);
+      for (let i = 44; i < wav.length; i += 4) wav.writeFloatLE(0.25, i);
+      return { data: wav };
+    });
+    try {
+      const groq = require(path.join(f.tempDir, "groq.js"));
+      const wav = await groq.synthesizeGroqSpeech("Hello");
+      assert.equal(wav.readUInt16LE(20), 1);
+      assert.equal(wav.readUInt16LE(34), 16);
+      assert.equal(wav.readUInt32LE(40), 960);
+    } finally { f.cleanup(); }
+  });
+});

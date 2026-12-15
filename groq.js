@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const axios = require("axios");
+const { spawn } = require("node:child_process");
 
 // Fixed HTTPS origin: never send an API key to a user-supplied host.
 const GROQ_BASE_URL = "https://api.groq.com/openai/v1";
@@ -202,6 +203,100 @@ function splitSpeech(text) {
   return chunks;
 }
 
+// Some WAV encoders cannot seek back to finalize the length fields.
+// Only repair known streaming sentinels, never arbitrary truncated chunks.
+function repairStreamingWav(audio) {
+  if (audio.length < 44 || audio.toString("ascii", 0, 4) !== "RIFF" ||
+      audio.toString("ascii", 8, 12) !== "WAVE") return audio;
+  const sentinel = size => size === 0 || size === 0xffffffff || size >= 0x7fff0000;
+  const wav = Buffer.from(audio);
+  const riff = wav.readUInt32LE(4);
+  if (sentinel(riff)) wav.writeUInt32LE(wav.length - 8, 4);
+  const end = wav.readUInt32LE(4) + 8;
+  if (end > wav.length) return audio;
+  for (let pos = 12; pos + 8 <= end;) {
+    const size = wav.readUInt32LE(pos + 4);
+    if (wav.toString("ascii", pos, pos + 4) === "data" && sentinel(size)) {
+      wav.writeUInt32LE(end - pos - 8, pos + 4);
+      break;
+    }
+    if (pos + 8 + size > end) return audio;
+    pos += 8 + size + (size % 2);
+  }
+  return wav;
+}
+
+// Decode other valid WAV encodings into canonical mono signed 16-bit PCM.
+// The input is explicitly WAV; never interpret arbitrary JSON or HTML as audio.
+function decodeGroqWav(wav, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("ffmpeg", ["-hide_banner", "-loglevel", "error", "-xerror",
+      "-f", "wav", "-i", "pipe:0", "-vn", "-ac", "1", "-ar", "24000",
+      "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"],
+      { stdio: ["pipe", "pipe", "pipe"], shell: false });
+    let done = false, total = 0;
+    const buffers = [];
+    function finish(error, result) {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (error) reject(error); else resolve(result);
+    }
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL"); finish(new Error("GROQ_TTS_AUDIO_DECODE_TIMEOUT"));
+    }, Math.max(1, Math.min(15000, timeoutMs)));
+    child.on("error", error => finish(new Error(error.code === "ENOENT" ?
+      "VOICE_FFMPEG_NOT_INSTALLED" : "GROQ_TTS_AUDIO_DECODE_FAILED")));
+    child.stderr.resume();
+    child.stdin.on("error", () => {});
+    child.stdout.on("data", chunk => {
+      if (done) return;
+      total += chunk.length;
+      if (total + 44 > GROQ_TTS_MAX_WAV) {
+        child.kill("SIGKILL"); finish(new Error("VOICE_OUTPUT_TOO_LARGE"));
+      } else buffers.push(chunk);
+    });
+    child.on("close", code => {
+      if (code !== 0 || !total || total % 2) {
+        finish(new Error("GROQ_TTS_AUDIO_DECODE_FAILED")); return;
+      }
+      const fmt = Buffer.alloc(16);
+      fmt.writeUInt16LE(1, 0); fmt.writeUInt16LE(1, 2);
+      fmt.writeUInt32LE(24000, 4); fmt.writeUInt32LE(48000, 8);
+      fmt.writeUInt16LE(2, 12); fmt.writeUInt16LE(16, 14);
+      finish(null, { fmt, samples: Buffer.concat(buffers, total) });
+    });
+    child.stdin.end(wav);
+  });
+}
+
+function makePcmWav(fmt, samples, total) {
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0); header.writeUInt32LE(total + 36, 4);
+  header.write("WAVEfmt ", 8); header.writeUInt32LE(16, 16);
+  fmt.copy(header, 20);
+  header.write("data", 36); header.writeUInt32LE(total, 40);
+  return Buffer.concat([header, ...samples], total + 44);
+}
+
+async function normalizeGroqAudio(audio, timeoutMs) {
+  if (audio.length < 44 || audio.toString("ascii", 0, 4) !== "RIFF" ||
+      audio.toString("ascii", 8, 12) !== "WAVE") {
+    throw new Error("GROQ_TTS_INVALID_AUDIO (expected RIFF/WAVE; bytes=" + audio.length + ")");
+  }
+  const wav = repairStreamingWav(audio);
+  try { return readPcmWav(wav); }
+  catch (error) {
+    try { return await decodeGroqWav(wav, timeoutMs); }
+    catch (failure) {
+      if (failure.message === "VOICE_FFMPEG_NOT_INSTALLED" ||
+          failure.message === "VOICE_OUTPUT_TOO_LARGE") throw failure;
+      throw new Error("GROQ_TTS_INVALID_AUDIO (bytes=" + audio.length +
+        ", riffSize=" + audio.readUInt32LE(4) + ", decode=" + failure.message + ")");
+    }
+  }
+}
+
 function readPcmWav(wav) {
   if (wav.length < 44 || wav.toString("ascii", 0, 4) !== "RIFF" ||
       wav.toString("ascii", 8, 12) !== "WAVE") throw new Error("GROQ_TTS_INVALID_AUDIO");
@@ -255,20 +350,14 @@ async function synthesizeGroqSpeech(text, { post = axios.post } = {}) {
     });
     const audio = Buffer.from(result.data);
     if (audio.length > 8 * 1024 * 1024) throw new Error("VOICE_OUTPUT_TOO_LARGE");
-    const part = readPcmWav(audio);
-    if (chunks.length === 1) return audio;
+    const part = await normalizeGroqAudio(audio, deadline - Date.now());
     if (format && !format.equals(part.fmt)) throw new Error("GROQ_TTS_AUDIO_FORMAT_MISMATCH");
     format = part.fmt;
     total += part.samples.length;
     if (total + 44 > GROQ_TTS_MAX_WAV) throw new Error("VOICE_OUTPUT_TOO_LARGE");
     samples.push(part.samples);
   }
-  const header = Buffer.alloc(44);
-  header.write("RIFF", 0); header.writeUInt32LE(total + 36, 4);
-  header.write("WAVEfmt ", 8); header.writeUInt32LE(16, 16);
-  format.copy(header, 20);
-  header.write("data", 36); header.writeUInt32LE(total, 40);
-  return Buffer.concat([header, ...samples], total + 44);
+  return makePcmWav(format, samples, total);
 }
 
 function describeGroqError(error) {
