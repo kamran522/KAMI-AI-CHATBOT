@@ -12,7 +12,7 @@ A WhatsApp auto-reply bot powered by Google Gemini, with Groq AI as an optional 
 - Faster WhatsApp voice-note replies: one Gemini audio request understands the note and drafts its response; a second request generates the voice (OGG/Opus)
 - Keeps conversation context between voice notes and text; voice-note replies stay audio-only and do not send transcript or subtitle messages
 - Google Gemini integration with optional Groq failover for text replies and voice-note understanding
-- Groq Whisper fallback transcription when Gemini cannot understand a voice note, plus Qwen vision and Orpheus female speech fallback
+- Groq Whisper fallback transcription when Gemini cannot understand a voice note, plus Qwen vision fallback
 - Google Gemini integration and a custom bot personality/prompt
 - Recent conversation context per chat
 - WhatsApp QR-code pairing
@@ -103,7 +103,7 @@ Check the models exposed to your account in [Groq's model API documentation](htt
 
 **WhatsApp text:** When Groq is configured, the bot tries Gemini once and switches to Groq upon failure, without spending time on extra Gemini retries. Without Groq, the previous Gemini retry behavior is unchanged.
 
-**WhatsApp voice notes:** Gemini understands and answers voice notes first. If it fails, Groq Whisper transcribes the note and Groq chat generates the answer. Gemini Kore is used for speech synthesis first. If it fails, Groq Orpheus uses Noura for Arabic-script replies or Autumn for Latin-script replies by default. Orpheus English is not a general multilingual model. Longer replies are synthesized in segments of up to 200 characters per request, joined into a single WAV and sent as one WhatsApp voice note. Unsupported or failed audio is delivered as complete text.
+**WhatsApp voice notes:** Gemini understands and answers voice notes first. If it fails, Groq Whisper transcribes the note and Groq chat generates the answer. Gemini Kore is the only speech synthesis provider. If Gemini speech is unavailable, the bot sends the complete generated answer as text. Groq is retained for transcription and answer generation, not speech synthesis.
 
 Text, voice notes and images go to Gemini first and may be shared with Groq when Gemini fails. Safety blocks and invalid input do not trigger failover. The bot does not save original audio files, but chat transcripts continue to be stored in `chat_history.json`. Different providers may charge separately and have different privacy policies.
 
@@ -150,7 +150,7 @@ The selected models must be available to your Gemini API key. The audio-to-answe
 
 **Privacy:** Incoming voice-note bytes are sent to Google's Gemini API for transcription and processed in memory rather than stored locally. The resulting transcript is saved in the same `chat_history.json` file used for text conversations. Use this bot only where participants understand voice notes will be processed by Gemini.
 
-**Troubleshooting failed voice replies:** The bot prints `Voice reply failed at Gemini TTS`, `Voice reply failed at FFmpeg OGG/Opus encoding`, or `Voice reply failed at WhatsApp audio delivery` with safe diagnostic details and processing times. An HTTP 404 usually means the TTS model is unavailable to the API key, HTTP 429 can mean quota/rate limiting, and a timeout suggests the TTS service is too slow for the configured deadline. Change `VOICE_TTS_TIMEOUT_MS` only after checking the real error.
+**Troubleshooting failed voice replies:** The bot prints `Voice reply failed at speech synthesis`, `Voice reply failed at FFmpeg OGG/Opus encoding`, or `Voice reply failed at WhatsApp audio delivery` with safe diagnostic details and processing times. An HTTP 404 usually means the TTS model is unavailable to the API key, HTTP 429 can mean quota/rate limiting, and a timeout suggests the TTS service is too slow for the configured deadline. Change `VOICE_TTS_TIMEOUT_MS` only after checking the real error.
 
 **Limitations:** Voice notes are limited to 8 MB and 3 minutes. The bot attempts to speak the complete answer and falls back to text when audio is unavailable. Actual voice synthesis depends on the external Gemini TTS model; it cannot be guaranteed offline.
 
@@ -301,15 +301,8 @@ For missing replies, enable privacy-conscious receive diagnostics with `WA_RECEI
 ### Groq media backup settings
 
 - `GROQ_VISION_MODEL` defaults to `qwen/qwen3.8-27b`.
-- `GROQ_TTS_MODEL` defaults to `auto`: Arabic-script replies select `canopylabs/orpheus-arabic-saudi` (Noura), Latin-script replies select `canopylabs/orpheus-v1-english` (Autumn). Set `GROQ_TTS_MODEL` and `GROQ_TTS_VOICE` explicitly to pin a model and compatible voice. The Saudi model requires Arabic-script input and is trained for Saudi Arabic, not Urdu; mixed scripts and unsupported scripts can fall back to text. Groq speech is limited to 200 characters per request and supported languages; long replies use up to 40 sequential segments within a 120-second synthesis budget, joined into one PCM WAV (16 MB maximum). All segments must succeed or the complete answer is sent as text;  the Latin-script check is not a language detector and Roman Urdu/Balochi pronunciation is not guaranteed. Unsupported or failed speech returns the complete answer as text, without truncation. Gemini Kore remains the primary voice.
 - Gemini is attempted first for every request; the existing timeout overrides bound the primary attempt when Groq is configured. Both services require valid keys and model access.
 
 ### Voice synthesis recovery
 
-Gemini TTS uses a minimal single-speaker request by default (set `GEMINI_TTS_STYLE` to opt into delivery-style annotations). For a recognized HTTP 400 request configuration error, HTTP 404 or HTTP 429, the bot attempts one minimal request with an alternate Gemini 3.8 TTS model, preserving the original answer and configured voice. Explicit content blocks and unclassified HTTP 400 errors are not retried or sent to another provider; the existing text fallback is used. Recognized configuration errors may use the existing Groq backup when available. Live voice timing logs identify the successful speech provider. Set `GEMINI_TTS_BACKUP_MODEL` to override the alternate model. The original AI answer is not regenerated. `npm run check:voice` now identifies the speech provider; use `npm run check:voice -- "Assalam o alaikum, aap kaise hain?"` to test representative non-private text. Recovery may add latency and API usage.
-
-To test the Groq speech endpoint independently of Gemini, run `npm run check:voice -- --groq "Hello. This is a speech test."`. The diagnostic decodes binary JSON error bodies and prints the provider error code and redacted message. A rejected model may require terms acceptance or organization/project permissions. Groq speech supports English and Saudi Arabic, not native Urdu or Hindi. This check does not change the production provider order.
-
-Groq WAV processing repairs known streaming length placeholders and uses the installed FFmpeg to decode other WAV encodings when necessary. The result is a canonical PCM WAV, including for a single segment. Non-WAV data is rejected, and diagnostic errors report bounded audio size/header metadata rather than private audio content.
-
-Test Saudi Arabic TTS: `GROQ_TTS_MODEL=canopylabs/orpheus-arabic-saudi GROQ_TTS_VOICE=noura npm run check:voice -- --groq "السلام عليكم، كيف حالك اليوم؟"`. Accept the Saudi model terms separately if required. To enable automatic model selection, use `GROQ_TTS_MODEL=auto GROQ_TTS_VOICE= pm2 restart kami-ai-chat-bot --update-env`. To pin Saudi Arabic, use `GROQ_TTS_MODEL=canopylabs/orpheus-arabic-saudi GROQ_TTS_VOICE=noura pm2 restart kami-ai-chat-bot --update-env`. Pinning does not translate answers; Latin-script answers fall back to text when Gemini is unavailable.
+Gemini TTS uses a minimal single-speaker request by default (set `GEMINI_TTS_STYLE` to opt into delivery-style annotations). For a recognized HTTP 400 request configuration error, HTTP 404 or HTTP 429, the bot attempts one minimal request with an alternate Gemini 3.8 TTS model, preserving the original answer and configured voice. Explicit content blocks and unclassified HTTP 400 errors are not retried or sent to another provider; the existing text fallback is used. If Gemini speech synthesis still fails, the existing full-text fallback is used; no Groq speech requests are made. Live voice timing logs identify the successful speech provider. Set `GEMINI_TTS_BACKUP_MODEL` to override the alternate model. The original AI answer is not regenerated. `npm run check:voice` now identifies the speech provider; use `npm run check:voice -- "Assalam o alaikum, aap kaise hain?"` to test representative non-private text. Recovery may add latency and API usage.

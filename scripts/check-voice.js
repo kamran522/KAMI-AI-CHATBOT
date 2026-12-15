@@ -4,18 +4,20 @@
 // persisting your API key, the generated WAV, or chat messages.
 const { synthesizeVoiceReply, describeGeminiError } = require("../kami");
 const { wavToWhatsAppVoiceNote } = require("../voice");
-const { synthesizeGroqSpeech, describeGroqError } = require("../groq");
 
 async function main() {
   const started = Date.now();
   const args = process.argv.slice(2);
-  const groqOnly = args[0] === "--groq";
-  if (groqOnly) args.shift();
+  if (args[0] === "--groq") {
+    console.error("Groq speech synthesis has been removed. Use npm run check:voice to test Gemini.");
+    process.exitCode = 1;
+    return;
+  }
   const text = args.join(" ") || "Hello. KAMI voice replies are working.";
-  let stage = groqOnly ? "Groq TTS" : "speech synthesis";
+  let stage = "Gemini TTS";
   try {
-    let provider = groqOnly ? "Groq" : "unknown";
-    const wav = groqOnly ? await synthesizeGroqSpeech(text) : await synthesizeVoiceReply(text, {
+    let provider = "unknown";
+    const wav = await synthesizeVoiceReply(text, {
       onProvider: name => { provider = name; },
     });
     const ttsMs = Date.now() - started;
@@ -25,14 +27,8 @@ async function main() {
     console.log(`Speech provider: ${provider}; TTS: ${ttsMs} ms; WhatsApp OGG/Opus: ${Date.now() - started - ttsMs} ms`);
     console.log(`Generated ${ogg.length} bytes of audio (not saved to disk).`);
   } catch (error) {
-    const groqFailed = (groqOnly && stage === "Groq TTS") || error.speechProvider === "Groq";
-    console.error(`VOICE CHECK FAILED at ${stage}: ${groqFailed ? describeGroqError(error) : describeGeminiError(error)}`);
+    console.error(`VOICE CHECK FAILED at ${stage}: ${describeGeminiError(error)}`);
     const status = error?.response?.status;
-    if (groqFailed) {
-      console.error("Check Groq model access, terms, voice settings and supported languages at https://console.groq.com/");
-      process.exitCode = 1;
-      return;
-    }
     if (error.message === "GEMINI_API_KEY_MISSING" || status === 401 || status === 403)
       console.error("Check GEMINI_API_KEY or key.json, and whether the key has access to the TTS model.");
     else if (status === 404)

@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const axios = require("axios");
 const https = require("node:https");
-const { getGroqApiKey, generateGroqReply, transcribeGroqVoiceNote, synthesizeGroqSpeech, shouldFallbackToGroq, describeGroqError } = require("./groq");
+const { getGroqApiKey, generateGroqReply, transcribeGroqVoiceNote, shouldFallbackToGroq } = require("./groq");
 
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const MAX_HISTORY_MESSAGES = 20;
@@ -442,17 +442,8 @@ async function synthesizeVoiceReply(answer, { onRetry, onProvider } = {}) {
     }
   }
 
-  if (!shouldFallbackToGroq(error) &&
-      !(getGroqApiKey() && isTtsConfigurationError(error))) throw error;
-  console.info("Gemini TTS unavailable; trying Groq female speech backup.");
-  try {
-    const wav = await synthesizeGroqSpeech(text);
-    onProvider?.("Groq");
-    return wav;
-  } catch (failure) {
-    failure.speechProvider = "Groq";
-    throw failure;
-  }
+  // Gemini is the only speech provider. The caller sends the full text on failure.
+  throw error;
 }
 
 async function synthesizeGeminiSpeech(answer, { onRetry, model = DEFAULT_TTS_MODEL, minimal = false } = {}) {
@@ -535,7 +526,6 @@ async function postGeminiWithRetry(url, body, options, onRetry, maxRetries = 2) 
 
 // For server logs only. Never include the API key or request headers.
 function describeGeminiError(error) {
-  if (error.speechProvider === "Groq") return "Groq TTS: " + describeGroqError(error);
   const status = error.response?.status;
   const code = error.code && /^[A-Z_]+$/.test(error.code) ? ` (${error.code})` : "";
   const upstream = error.response?.data?.error?.message;
@@ -547,7 +537,7 @@ function describeGeminiError(error) {
   if (groqKey) safe = safe.split(groqKey).join("[REDACTED]");
   safe = safe.replace(/\bgsk_[A-Za-z0-9_-]{12,}/g, "[REDACTED]");
   safe = safe.replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED]");
-  return `${error.speechProvider === "Groq" ? "Groq TTS: " : ""}${status ? `HTTP ${status}` : "No HTTP response"}${code}: ${safe.slice(0, 500)}`;
+  return `${status ? `HTTP ${status}` : "No HTTP response"}${code}: ${safe.slice(0, 500)}`;
 }
 
 function getSafeErrorReply(error) {

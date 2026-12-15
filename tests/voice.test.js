@@ -440,7 +440,7 @@ test("detailed voice answers retain every sentence and are sent to TTS as one co
   });
 });
 
-test("Gemini TTS rate limit tries alternate Gemini model before Groq", async () => {
+test("Gemini TTS rate limit tries alternate Gemini model", async () => {
   await withTestKey(async () => {
     const calls = [], wav = makeWav();
     const fixture = makeGeminiFixture(async (url, body) => {
