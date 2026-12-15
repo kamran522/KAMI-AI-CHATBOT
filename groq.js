@@ -70,7 +70,7 @@ async function generateGroqReply(text, history = [], prompt = "", {
   const messages = [
     { role: "system", content: String(prompt) +
       "\nDefault response language: Roman Urdu (Urdu written in the Latin alphabet). Reply in natural Roman Urdu regardless of the input language, unless the user explicitly requests another language or script. Keep code, proper names, and requested quotations in their original form." +
-      (voiceReply ? "\nBe short, natural, and suitable for spoken audio." : "") },
+      (voiceReply ? "\nGive a complete explanation of every part of the question, with relevant reasoning, examples and steps where useful. Match depth to the question; keep greetings short but do not shorten detailed questions to one or two sentences. This overrides general brevity preferences, not safety or factual accuracy. Use natural prose suitable for spoken audio in one voice note, without unnecessary repetition or markdown." : "") },
     ...history.filter((item) => typeof item?.content === "string" &&
       ["user", "assistant"].includes(item.role))
       .slice(-20).map(({ role, content }) => ({ role, content })),
@@ -81,10 +81,12 @@ async function generateGroqReply(text, history = [], prompt = "", {
   ];
   const request = async (candidate) => {
     const response = await post(GROQ_BASE_URL + "/chat/completions", {
-      model: candidate, messages, max_completion_tokens: voiceReply ? 220 : 700,
+      model: candidate, messages, max_completion_tokens: voiceReply ? 4096 : 700,
     }, {
       headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
-      timeout: Math.min(60000, Math.max(3000, Number(process.env.GROQ_TIMEOUT_MS) || 18000)),
+      timeout: voiceReply
+        ? Math.min(90000, Math.max(3000, Number(process.env.GROQ_VOICE_TIMEOUT_MS) || Number(process.env.GROQ_TIMEOUT_MS) || 45000))
+        : Math.min(60000, Math.max(3000, Number(process.env.GROQ_TIMEOUT_MS) || 18000)),
     });
     const answer = response.data?.choices?.[0]?.message?.content;
     if (typeof answer !== "string" || !answer.trim()) throw new Error("GROQ_EMPTY_RESPONSE");

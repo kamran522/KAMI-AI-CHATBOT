@@ -104,7 +104,7 @@ test("TTS requests speech through Interactions API and extracts WAV output", asy
       assert.deepEqual(result, wav);
       assert.equal(calls.length, 1);
       assert.ok(calls[0][0].endsWith("/v1beta/interactions"));
-      assert.equal(calls[0][1].model, "gemini-3.8-flash-lite-tts");
+      assert.equal(calls[0][1].model, "gemini-3.8-flash-tts");
       assert.equal(calls[0][1].input[0].content[0].text, "Hello");
       assert.equal(calls[0][1].generation_config.speech_config[0].voice, "Kore");
       assert.equal(calls[0][1].response_format.type, "audio");
@@ -413,5 +413,47 @@ test("TTS sends a minimal default request, with speech style as an explicit opt-
       if (saved === undefined) delete process.env.GEMINI_TTS_STYLE;
       else process.env.GEMINI_TTS_STYLE = saved;
     }
+  });
+});
+
+test("detailed voice answers retain every sentence and are sent to TTS as one complete request", async () => {
+  await withTestKey(async () => {
+    const answer = Array.from({ length: 20 }, (_, i) => "Explanation point " + (i + 1) + ": a useful example and its reasoning.").join(" ");
+    const wav = makeWav(), calls = [];
+    const fixture = makeGeminiFixture(async (url, body) => {
+      calls.push(body);
+      if (url.endsWith("/interactions")) return { data: { output_audio: { data: wav.toString("base64") } } };
+      return { data: { candidates: [{ content: { parts: [{ text: JSON.stringify({
+        transcript: "Explain this topic in detail", answer,
+      }) }] } }] } };
+    });
+    try {
+      const result = await fixture.api.generateVoiceAnswer("detailed", Buffer.from("voice"), "audio/ogg");
+      assert.equal(result, answer);
+      assert.match(calls[0].systemInstruction.parts[0].text, /complete explanation/);
+      assert.doesNotMatch(calls[0].contents.at(-1).parts[0].text, /under 180 characters/);
+      assert.equal(calls[0].generationConfig.maxOutputTokens, 4096);
+      assert.deepEqual(await fixture.api.synthesizeVoiceReply(result), wav);
+      assert.equal(calls.length, 2);
+      assert.equal(calls[1].input[0].content[0].text, answer);
+    } finally { fixture.cleanup(); }
+  });
+});
+
+test("Gemini TTS rate limit tries alternate Gemini model before Groq", async () => {
+  await withTestKey(async () => {
+    const calls = [], wav = makeWav();
+    const fixture = makeGeminiFixture(async (url, body) => {
+      assert.match(url, /generativelanguage/);
+      calls.push(body);
+      if (calls.length === 1) throw ttsHttpError(429, "rate_limit_exceeded", "Quota exhausted");
+      return { data: { output_audio: { data: wav.toString("base64") } } };
+    });
+    try {
+      assert.deepEqual(await fixture.api.synthesizeVoiceReply("Complete answer"), wav);
+      assert.equal(calls.length, 2);
+      assert.notEqual(calls[0].model, calls[1].model);
+      assert.equal(calls[1].input[0].content[0].text, "Complete answer");
+    } finally { fixture.cleanup(); }
   });
 });

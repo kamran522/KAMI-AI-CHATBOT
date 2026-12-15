@@ -5,6 +5,7 @@ const { spawn } = require("node:child_process");
 const MAX_VOICE_NOTE_BYTES = 8 * 1024 * 1024;
 const MAX_VOICE_NOTE_SECONDS = 180;
 const MAX_OUTGOING_VOICE_BYTES = 8 * 1024 * 1024;
+const MAX_OUTGOING_WAV_BYTES = 16 * 1024 * 1024;
 
 // A voice note is WhatsApp audio with ptt=true, including disappearing audio.
 function extractIncomingVoiceNote(message) {
@@ -47,7 +48,7 @@ function wavToWhatsAppVoiceNote(wav, { ffmpegPath = "ffmpeg" } = {}) {
       wav.toString("ascii", 8, 12) !== "WAVE") {
     return Promise.reject(new Error("VOICE_INVALID_WAV"));
   }
-  if (wav.length > MAX_OUTGOING_VOICE_BYTES) {
+  if (wav.length > MAX_OUTGOING_WAV_BYTES) {
     return Promise.reject(new Error("VOICE_OUTPUT_TOO_LARGE"));
   }
 

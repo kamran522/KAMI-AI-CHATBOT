@@ -234,3 +234,18 @@ test("Gemini TTS failure uses Groq female speech; unsupported scripts or long re
     } finally { f.cleanup(); }
   });
 });
+
+test("Groq voice answer uses a full explanation prompt and a larger token budget without changing text budget", async () => {
+  await withKeys(async () => {
+    const answer = "Detailed explanation. ".repeat(30).trim();
+    const f = makeBot(async () => ({ data: { choices: [{ message: { content: answer } }] } }));
+    try {
+      const groq = require(path.join(f.tempDir, "groq.js"));
+      assert.equal(await groq.generateGroqReply("Explain the subject", [], "", { voiceReply: true }), answer);
+      assert.equal(f.requests[0][1].max_completion_tokens, 4096);
+      assert.match(f.requests[0][1].messages[0].content, /complete explanation/);
+      await groq.generateGroqReply("Hello");
+      assert.equal(f.requests[1][1].max_completion_tokens, 700);
+    } finally { f.cleanup(); }
+  });
+});
