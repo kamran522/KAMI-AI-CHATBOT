@@ -40,12 +40,14 @@ function makeBot(post, get) {
 }
 
 async function withKeys(run) {
-  const names = ["GEMINI_API_KEY", "GROQ_API_KEY", "GROQ_MODEL", "GEMINI_PRIMARY_TIMEOUT_MS"];
+  const names = ["GEMINI_API_KEY", "GROQ_API_KEY", "GROQ_MODEL", "GEMINI_PRIMARY_TIMEOUT_MS", "GROQ_TTS_MODEL", "GROQ_TTS_VOICE"];
   const previous = Object.fromEntries(names.map((k) => [k, process.env[k]]));
   process.env.GEMINI_API_KEY = "test-gemini";
   process.env.GROQ_API_KEY = "gsk_test_fallback_secret_1234567890";
   delete process.env.GROQ_MODEL;
   delete process.env.GEMINI_PRIMARY_TIMEOUT_MS;
+  delete process.env.GROQ_TTS_MODEL;
+  delete process.env.GROQ_TTS_VOICE;
   try { await run(); }
   finally {
     for (const name of names) {
@@ -227,7 +229,7 @@ test("Gemini TTS failure uses Groq female speech; unsupported scripts or excessi
     });
     try {
       assert.deepEqual(await f.bot.synthesizeVoiceReply("Hello"), wav);
-      await assert.rejects(f.bot.synthesizeVoiceReply("سلام"), /GROQ_TTS_UNSUPPORTED_LANGUAGE/);
+      await assert.rejects(f.bot.synthesizeVoiceReply("नमस्ते"), /GROQ_TTS_UNSUPPORTED_LANGUAGE/);
       await assert.rejects(f.bot.synthesizeVoiceReply("a".repeat(8001)), /GROQ_TTS_UNSUPPORTED_LENGTH/);
       assert.equal(f.requests.filter(x => x[0].includes("api.groq.com")).length, 1);
     } finally { f.cleanup(); }
@@ -367,6 +369,27 @@ test("Groq float WAV is decoded to PCM using installed FFmpeg", {
       assert.equal(wav.readUInt16LE(20), 1);
       assert.equal(wav.readUInt16LE(34), 16);
       assert.equal(wav.readUInt32LE(40), 960);
+    } finally { f.cleanup(); }
+  });
+});
+
+test("Groq automatically routes Arabic script to Saudi Orpheus with Noura and English to Autumn", async () => {
+  await withKeys(async () => {
+    const f = makeBot(async () => ({ data: testPcmWav(42) }));
+    try {
+      const groq = require(path.join(f.tempDir, "groq.js"));
+      await groq.synthesizeGroqSpeech("السَّلَامُ عَلَيْكُمْ");
+      await groq.synthesizeGroqSpeech("Hello");
+      assert.equal(f.requests[0][1].model, "canopylabs/orpheus-arabic-saudi");
+      assert.equal(f.requests[0][1].voice, "noura");
+      assert.equal(f.requests[1][1].model, "canopylabs/orpheus-v1-english");
+      assert.equal(f.requests[1][1].voice, "autumn");
+      process.env.GROQ_TTS_MODEL = "canopylabs/orpheus-arabic-saudi";
+      process.env.GROQ_TTS_VOICE = "aisha";
+      await groq.synthesizeGroqSpeech("مرحبا");
+      assert.equal(f.requests[2][1].voice, "aisha");
+      await assert.rejects(groq.synthesizeGroqSpeech("Hello"), /GROQ_TTS_UNSUPPORTED_LANGUAGE/);
+      assert.equal(f.requests.length, 3);
     } finally { f.cleanup(); }
   });
 });

@@ -325,14 +325,18 @@ function readPcmWav(wav) {
 async function synthesizeGroqSpeech(text, { post = axios.post } = {}) {
   const key = getGroqApiKey();
   if (!key) throw groqError(new Error("GROQ_API_KEY_MISSING"));
-  const model = process.env.GROQ_TTS_MODEL?.trim() || "canopylabs/orpheus-v1-english";
+  const input = String(text || "").trim();
+  const configuredModel = process.env.GROQ_TTS_MODEL?.trim();
+  // Script routing is not language detection: Arabic-script Urdu is not
+  // guaranteed to sound natural on a Saudi Arabic model.
+  const model = configuredModel && configuredModel !== "auto" ? configuredModel :
+    (/\p{Script=Arabic}/u.test(input) ? "canopylabs/orpheus-arabic-saudi" : "canopylabs/orpheus-v1-english");
   const arabic = model === "canopylabs/orpheus-arabic-saudi";
   const voice = process.env.GROQ_TTS_VOICE?.trim() || (arabic ? "noura" : "autumn");
-  const input = String(text || "").trim();
-  if (!arabic && /[^\p{Script=Latin}\p{Number}\p{Punctuation}\p{Symbol}\s]/u.test(input)) {
+  if (!arabic && /[^\p{Script=Latin}\p{Mark}\p{Number}\p{Punctuation}\p{Symbol}\s]/u.test(input)) {
     throw new Error("GROQ_TTS_UNSUPPORTED_LANGUAGE");
   }
-  if (arabic && /[^\p{Script=Arabic}\p{Number}\p{Punctuation}\p{Symbol}\s]/u.test(input)) {
+  if (arabic && /[^\p{Script=Arabic}\p{Mark}\p{Number}\p{Punctuation}\p{Symbol}\s]/u.test(input)) {
     throw new Error("GROQ_TTS_UNSUPPORTED_LANGUAGE");
   }
   const chunks = splitSpeech(input);
